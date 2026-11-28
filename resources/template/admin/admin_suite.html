@@ -2,9 +2,9 @@
 <p>{{suite_intro}}</p>
 
 <div class="table-scroll" tabindex="0" role="region" aria-label="{{table_scroll_label}}">
-<table class="input" style="width:100%;border-collapse:collapse;">
+<table class="input wide collapse">
     <thead>
-        <tr style="text-align:left;border-bottom:1px solid currentColor;">
+        <tr class="tl rule-below">
             <th>{{col_engine}}</th>
             <th>{{col_status}}</th>
             <th>{{col_latency}}</th>
@@ -15,7 +15,7 @@
     </thead>
     <tbody>
         {{#engines}}
-        <tr style="border-bottom:1px dashed currentColor;vertical-align:top;">
+        <tr class="vtop rule-dashed">
             <td><strong>{{name}}</strong><br><small>{{label}}</small></td>
             <td>
                 {{#up}}<span>&#9679; {{status_label}}</span>{{/up}}
