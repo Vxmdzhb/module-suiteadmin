@@ -121,28 +121,78 @@ final class AdminSuiteController extends AbstractController
             return;
         }
 
-        $seed = self::mNullableTrimmed($posted, 'onion_seed');
-        if ($seed === null) {
+        $seeds = self::seedLines(self::mStr($posted, 'onion_seeds', ''));
+        if ($seeds === []) {
             $this->flash->set('error', $this->t->t('suiteadmin.seed.empty'));
             return;
         }
+        if (count($seeds) > SuiteAdminClient::MAX_SEEDS) {
+            $this->flash->set('error', $this->t->t('suiteadmin.seed.too_many', ['max' => SuiteAdminClient::MAX_SEEDS]));
+            return;
+        }
 
-        $res = $this->client->submitOnionSeed($seed);
-        // Map the engine's outcome to a translated flash + a 'success'|'notice'|
-        // 'error' type. Never echo the untrusted seed back into the message.
-        [$type, $key] = match ($res['status']) {
-            'queued'    => ['success', 'suiteadmin.seed.queued'],
-            'duplicate' => ['notice',  'suiteadmin.seed.duplicate'],
-            'blocked'   => ['error',   'suiteadmin.seed.blocked'],
-            'invalid'   => ['error',   'suiteadmin.seed.invalid'],
-            'forbidden' => ['error',   'suiteadmin.seed.forbidden'],
-            'empty'     => ['error',   'suiteadmin.seed.empty'],
-            'unreachable' => ['error', 'suiteadmin.seed.unreachable'],
-            default     => ['error',   'suiteadmin.seed.error'],
+        $res = $this->client->submitOnionSeeds($seeds);
+        // A failed request says why in one message. Never echo the untrusted
+        // seeds back into a message.
+        if ($res['status'] !== 'done') {
+            $key = match ($res['status']) {
+                'forbidden'    => 'suiteadmin.seed.forbidden',
+                'unreachable'  => 'suiteadmin.seed.unreachable',
+                'rate_limited' => 'suiteadmin.seed.rate_limited',
+                'busy'         => 'suiteadmin.seed.busy',
+                'queue_full'   => 'suiteadmin.seed.queue_full',
+                default        => 'suiteadmin.seed.error',
+            };
+            $this->flash->set('error', $this->t->t($key));
+            $this->audit->log('suite.onion_seed', 'onioncrawler', $res['status'])->drainTo($this->collector);
+            return;
+        }
+
+        // A done request says what happened to the seeds, by outcome.
+        $parts = [];
+        foreach ([
+            'ok_count' => 'suiteadmin.seed.n_queued',
+            'dup'      => 'suiteadmin.seed.n_duplicate',
+            'blocked'  => 'suiteadmin.seed.n_blocked',
+            'invalid'  => 'suiteadmin.seed.n_invalid',
+            'capped'   => 'suiteadmin.seed.n_capped',
+            'skipped'  => 'suiteadmin.seed.n_skipped',
+        ] as $field => $key) {
+            if ($res[$field] > 0) {
+                $parts[] = $this->t->t($key, ['count' => $res[$field]]);
+            }
+        }
+        if ($res['ok_count'] > 0 && $res['queued_for_crawl']) {
+            $parts[] = $this->t->t('suiteadmin.seed.during_crawl');
+        }
+        $type = match (true) {
+            $res['ok_count'] > 0                                        => 'success',
+            $res['blocked'] + $res['invalid'] + $res['capped'] > 0      => 'error',
+            default                                                     => 'notice',
         };
-        $this->flash->set($type, $this->t->t($key));
-        $this->audit->log('suite.onion_seed', 'onioncrawler', $res['status'])
-            ->drainTo($this->collector);
+        $this->flash->set($type, $parts === [] ? $this->t->t('suiteadmin.seed.error') : implode(' ', $parts));
+        $this->audit->log('suite.onion_seed', 'onioncrawler', sprintf(
+            'queued=%d dup=%d blocked=%d invalid=%d capped=%d skipped=%d',
+            $res['ok_count'], $res['dup'], $res['blocked'], $res['invalid'], $res['capped'], $res['skipped'],
+        ))->drainTo($this->collector);
+    }
+
+    /**
+     * The seeds in the textarea: one per line, trimmed, blank lines and
+     * `#` comments dropped, each once.
+     *
+     * @return list<string>
+     */
+    private static function seedLines(string $text): array
+    {
+        $seeds = [];
+        foreach (preg_split('/\R/u', $text) ?: [] as $line) {
+            $line = trim($line);
+            if ($line !== '' && !str_starts_with($line, '#')) {
+                $seeds[$line] = true;
+            }
+        }
+        return array_map('strval', array_keys($seeds));
     }
 
     private function setLabels(): void
@@ -160,6 +210,7 @@ final class AdminSuiteController extends AbstractController
             'seed_intro'      => 'suiteadmin.seed.intro',
             'seed_label'      => 'suiteadmin.seed.label',
             'seed_submit'     => 'suiteadmin.seed.submit',
+            'seed_hint'       => 'suiteadmin.seed.hint',
         ] as $ctxKey => $tKey) {
             $this->ctx->set($ctxKey, $this->t->t($tKey));
         }

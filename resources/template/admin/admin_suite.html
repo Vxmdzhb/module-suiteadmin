@@ -40,8 +40,9 @@
     <input type="hidden" name="_csrf"  value="{{csrf_token}}">
     <input type="hidden" name="action" value="add_seed">
     <p>
-        <label for="onion_seed">{{seed_label}}:</label><br>
-        <input type="text" name="onion_seed" id="onion_seed" class="input" size="60" autocomplete="off" placeholder="http://…onion">
+        <label for="onion_seeds">{{seed_label}}:</label><br>
+        <textarea name="onion_seeds" id="onion_seeds" class="input" rows="6" cols="70" spellcheck="false" autocomplete="off" placeholder="http://…onion/&#10;http://…onion/" aria-describedby="onion_seeds_hint"></textarea><br>
+        <small id="onion_seeds_hint">{{seed_hint}}</small>
     </p>
     <p><input type="submit" value="{{seed_submit}}" class="input"></p>
 </form>

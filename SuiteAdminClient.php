@@ -30,6 +30,8 @@ namespace AstrX\SuiteAdmin;
  *
  * This class has NO AstrX dependencies beyond {@see SuiteAdminConfig}, so it can
  * be exercised in isolation (see tests/suite_bridge_test.php).
+ *
+ * @phpstan-type SeedOutcome array{ok:bool, status:string, http_status:int, ok_count:int, dup:int, blocked:int, invalid:int, capped:int, skipped:int, queued_for_crawl:bool}
  */
 final class SuiteAdminClient
 {
@@ -173,21 +175,38 @@ final class SuiteAdminClient
         return [false, null, '', $lastErr];
     }
 
+    /** The most seeds onioncrawler takes in one public `/add`. */
+    public const int MAX_SEEDS = 100;
+
     /**
-     * Submit an onion seed URL to onioncrawler's `GET/POST /add` control
-     * endpoint (the one control action any suite engine exposes). The seed is
-     * sent as a form-encoded POST BODY field, never spliced into a URL.
+     * Submit onion seed URLs to onioncrawler's `POST /add` control endpoint
+     * (the one control action any suite engine exposes), as form-encoded POST
+     * BODY fields, never spliced into a URL.
      *
-     * @return array{ok:bool, status:string, http_status:int, ok_count:int, dup:int, blocked:int, invalid:int}
+     * `status` says what happened to the request as a whole:
+     *   done          the engine answered with its per-seed counts
+     *   empty         nothing to send
+     *   unreachable   no answer
+     *   forbidden     /add needs a token or public submission (401/403)
+     *   rate_limited  too many submissions in a row (429)
+     *   busy          the store is being written; retry (503)
+     *   queue_full    the engine's waiting list is full until the crawl takes it in (503)
+     *   error         anything else
+     * With `done`, the counts say what happened to each seed, and
+     * `queued_for_crawl` that a running crawl holds the store and will take the
+     * queued ones in during this run (onioncrawler answers 202).
+     *
+     * @param list<string> $seeds
+     * @return SeedOutcome
      */
-    public function submitOnionSeed(string $seed): array
+    public function submitOnionSeeds(array $seeds): array
     {
-        $seed = trim($seed);
-        if ($seed === '') {
-            return self::seedResult(false, 'empty', 0, 0, 0, 0, 0);
+        $seeds = array_values(array_filter(array_map('trim', $seeds), static fn (string $s): bool => $s !== ''));
+        if ($seeds === []) {
+            return self::outcome('empty');
         }
 
-        $body = http_build_query(['url' => $seed]);
+        $body = implode('&', array_map(static fn (string $s): string => 'url=' . rawurlencode($s), $seeds));
         $resp = $this->request(
             $this->config->onioncrawlerBaseUrl() . '/add',
             'POST',
@@ -197,41 +216,85 @@ final class SuiteAdminClient
         );
 
         if ($resp === null) {
-            return self::seedResult(false, 'unreachable', 0, 0, 0, 0, 0);
+            return self::outcome('unreachable');
         }
         $http = $resp['status'];
+        /** @var mixed $data */
+        $data = json_decode($resp['body'], true);
+        $data = is_array($data) ? $data : [];
+        $error = is_string($data['error'] ?? null) ? $data['error'] : '';
+
         if ($http === 401 || $http === 403) {
-            // onioncrawler gates /add unless allow_public_submit (or admin creds).
-            return self::seedResult(false, 'forbidden', $http, 0, 0, 0, 0);
+            return self::outcome('forbidden', $http);
+        }
+        if ($http === 429) {
+            return self::outcome('rate_limited', $http);
+        }
+        if ($http === 503) {
+            return self::outcome(str_contains($error, 'queue') ? 'queue_full' : 'busy', $http);
+        }
+        $counts = ['ok', 'dup', 'blocked', 'not-onion', 'capped', 'skipped'];
+        if (($http !== 200 && $http !== 202) || array_diff($counts, array_keys($data)) !== []) {
+            return self::outcome('error', $http);
         }
 
-        /** @var mixed $data */
-        $data   = json_decode($resp['body'], true);
-        $ok     = is_array($data) ? max(0, self::i($data['ok'] ?? null)) : 0;
-        $dup    = is_array($data) ? max(0, self::i($data['dup'] ?? null)) : 0;
-        $block  = is_array($data) ? max(0, self::i($data['blocked'] ?? null)) : 0;
-        $bad    = is_array($data) ? max(0, self::i($data['not-onion'] ?? null)) : 0;
-
-        if ($ok >= 1)    { return self::seedResult(true,  'queued',    $http, $ok, $dup, $block, $bad); }
-        if ($dup >= 1)   { return self::seedResult(false, 'duplicate', $http, $ok, $dup, $block, $bad); }
-        if ($block >= 1) { return self::seedResult(false, 'blocked',   $http, $ok, $dup, $block, $bad); }
-        if ($bad >= 1)   { return self::seedResult(false, 'invalid',   $http, $ok, $dup, $block, $bad); }
-        return self::seedResult(false, 'error', $http, $ok, $dup, $block, $bad);
+        return [
+            'ok'               => true,
+            'status'           => 'done',
+            'http_status'      => $http,
+            'ok_count'         => max(0, self::i($data['ok'])),
+            'dup'              => max(0, self::i($data['dup'])),
+            'blocked'          => max(0, self::i($data['blocked'])),
+            'invalid'          => max(0, self::i($data['not-onion'])),
+            'capped'           => max(0, self::i($data['capped'])),
+            'skipped'          => max(0, self::i($data['skipped'])),
+            'queued_for_crawl' => $http === 202 || ($data['queued_for_crawl'] ?? false) === true,
+        ];
     }
 
     /**
+     * One seed, with its outcome as one word: queued, duplicate, blocked,
+     * invalid, or the request's own status. Kept for callers of the
+     * single-seed form.
+     *
      * @return array{ok:bool, status:string, http_status:int, ok_count:int, dup:int, blocked:int, invalid:int}
      */
-    private static function seedResult(bool $ok, string $status, int $http, int $okCount, int $dup, int $blocked, int $invalid): array
+    public function submitOnionSeed(string $seed): array
+    {
+        $r = $this->submitOnionSeeds([$seed]);
+        $status = match (true) {
+            $r['status'] !== 'done' => $r['status'],
+            $r['ok_count'] >= 1     => 'queued',
+            $r['dup'] >= 1          => 'duplicate',
+            $r['blocked'] >= 1      => 'blocked',
+            $r['invalid'] >= 1      => 'invalid',
+            default                 => 'error',
+        };
+        return [
+            'ok'          => $status === 'queued',
+            'status'      => $status,
+            'http_status' => $r['http_status'],
+            'ok_count'    => $r['ok_count'],
+            'dup'         => $r['dup'],
+            'blocked'     => $r['blocked'],
+            'invalid'     => $r['invalid'],
+        ];
+    }
+
+    /** @return SeedOutcome */
+    private static function outcome(string $status, int $http = 0): array
     {
         return [
-            'ok'          => $ok,
-            'status'      => $status,
-            'http_status' => $http,
-            'ok_count'    => $okCount,
-            'dup'         => $dup,
-            'blocked'     => $blocked,
-            'invalid'     => $invalid,
+            'ok'               => false,
+            'status'           => $status,
+            'http_status'      => $http,
+            'ok_count'         => 0,
+            'dup'              => 0,
+            'blocked'          => 0,
+            'invalid'          => 0,
+            'capped'           => 0,
+            'skipped'          => 0,
+            'queued_for_crawl' => false,
         ];
     }
 
