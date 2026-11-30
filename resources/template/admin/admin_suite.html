@@ -46,3 +46,99 @@
     </p>
     <p><input type="submit" value="{{seed_submit}}" class="input"></p>
 </form>
+
+<h3 id="mirror_sets">{{mirrors_heading}}</h3>
+<p>{{mirrors_intro}}</p>
+<form method="GET" action="{{lookup_action}}">
+    {{#route_fields}}<input type="hidden" name="{{name}}" value="{{value}}">{{/route_fields}}
+    {{&sid_input}}
+    <p><label for="mirror_host">{{lbl_lookup}}:</label>
+       <input type="text" name="mirror_host" id="mirror_host" value="{{mirror_query}}" class="input" size="64" maxlength="200" spellcheck="false" autocomplete="off">
+       <input type="submit" value="{{lbl_lookup_go}}" class="input"></p>
+</form>
+{{#mirror_bad_host}}<p><em>{{lbl_bad_host}}</em></p>{{/mirror_bad_host}}
+{{#mirror_unavailable}}<p><em>{{lbl_unavailable}}</em></p>{{/mirror_unavailable}}
+{{#mirror_none}}<p><em>{{lbl_none}}</em></p>{{/mirror_none}}
+{{#mirror_set}}
+<p>{{kind_note}} {{lbl_primary}}: <code class="break-all">{{primary}}</code></p>
+{{#contested}}<p><strong>&#9888; {{lbl_contested}}</strong></p>{{/contested}}
+{{#pinned}}<p><small>{{lbl_pinned_note}}</small></p>{{/pinned}}
+<div class="table-scroll" tabindex="0" role="region" aria-label="{{table_scroll_label}}">
+<table class="input wide collapse">
+    <thead>
+        <tr class="tl rule-below">
+            <th>{{col_address}}</th><th>{{col_role}}</th><th>{{col_up}}</th><th>{{col_last_ok}}</th><th>{{col_listed_by}}</th><th>{{col_list}}</th><th></th>
+        </tr>
+    </thead>
+    <tbody>
+        {{#members}}
+        <tr class="vtop rule-dashed">
+            <td><code class="break-all">{{host}}</code></td>
+            <td>{{#is_clone}}<strong>&#9888; {{status}}</strong>{{/is_clone}}{{^is_clone}}{{status}}{{/is_clone}}</td>
+            <td>{{up}}</td>
+            <td><small>{{last_ok}}</small></td>
+            <td>{{listed_by}}</td>
+            <td>{{list}}</td>
+            <td>{{#can_pin}}<form method="POST" class="inline">
+                <input type="hidden" name="prg_id" value="{{prg_id}}">
+                <input type="hidden" name="_csrf"  value="{{csrf_token}}">
+                <input type="hidden" name="host" value="{{host}}">
+                {{#pinned}}<button type="submit" name="action" value="unpin" class="input">{{lbl_unpin}}</button>{{/pinned}}{{^pinned}}<button type="submit" name="action" value="pin" class="input">{{lbl_pin}}</button>{{/pinned}}</form>{{/can_pin}}</td>
+        </tr>
+        {{/members}}
+    </tbody>
+</table>
+</div>
+
+<h4>{{lbl_takedown}}</h4>
+<p>{{lbl_takedown_intro}}</p>
+{{^can_takedown}}<p><em>{{lbl_no_token}}</em></p>{{/can_takedown}}
+{{#can_takedown}}
+<form method="POST">
+    <input type="hidden" name="prg_id" value="{{prg_id}}">
+    <input type="hidden" name="_csrf"  value="{{csrf_token}}">
+    <input type="hidden" name="action" value="takedown">
+    <input type="hidden" name="host" value="{{host}}">
+    <p><label for="takedown_reason">{{lbl_reason}}:</label><br>
+       <input type="text" name="reason" id="takedown_reason" class="input" size="64" maxlength="300" required></p>
+    <p><label><input type="checkbox" name="confirm" value="1" required> {{lbl_confirm}}</label></p>
+    <p><input type="submit" value="{{lbl_takedown_go}}" class="input"></p>
+</form>
+{{/can_takedown}}
+
+<h4>{{lbl_remove}}</h4>
+<p>{{lbl_remove_intro}}</p>
+{{#can_takedown}}
+<form method="POST">
+    <input type="hidden" name="prg_id" value="{{prg_id}}">
+    <input type="hidden" name="_csrf"  value="{{csrf_token}}">
+    <input type="hidden" name="action" value="remove_host">
+    <p><select name="host" class="input" aria-label="{{col_address}}">{{#remove_options}}<option value="{{host}}">{{host}} ({{status}})</option>{{/remove_options}}</select></p>
+    <p><label for="remove_reason">{{lbl_reason}}:</label><br>
+       <input type="text" name="reason" id="remove_reason" class="input" size="64" maxlength="300" required></p>
+    <p><label><input type="checkbox" name="confirm" value="1" required> {{lbl_confirm_one}}</label></p>
+    <p><input type="submit" value="{{lbl_remove_go}}" class="input"></p>
+</form>
+{{/can_takedown}}
+{{/mirror_set}}
+
+<h4>{{lbl_with_clones}} ({{mirror_clones_total}})</h4>
+{{^has_mirror_clones}}<p><em>{{lbl_list_empty}}</em></p>{{/has_mirror_clones}}
+{{#has_mirror_clones}}<ul>{{#mirror_clones}}<li><a href="{{url}}#mirror_sets"><code class="break-all">{{primary}}</code></a> — {{size}} {{lbl_addresses}}, {{clones}} {{lbl_clones}}</li>{{/mirror_clones}}</ul>{{/has_mirror_clones}}
+
+<h4>{{lbl_contested_list}} ({{mirror_contested_total}})</h4>
+{{^has_mirror_contested}}<p><em>{{lbl_list_empty}}</em></p>{{/has_mirror_contested}}
+{{#has_mirror_contested}}<ul>{{#mirror_contested}}<li><a href="{{url}}#mirror_sets"><code class="break-all">{{primary}}</code></a> — {{size}} {{lbl_addresses}}, {{clones}} {{lbl_clones}}</li>{{/mirror_contested}}</ul>{{/has_mirror_contested}}
+
+{{#can_config}}
+<h4>{{lbl_token}}</h4>
+<p>{{#has_token}}{{lbl_token_set}}{{/has_token}}{{^has_token}}{{lbl_token_unset}}{{/has_token}} <small>{{lbl_token_hint}}</small></p>
+<form method="POST">
+    <input type="hidden" name="prg_id" value="{{prg_id}}">
+    <input type="hidden" name="_csrf"  value="{{csrf_token}}">
+    <input type="hidden" name="action" value="mirror_token">
+    <p><input type="password" name="admin_token" class="input" size="48" maxlength="200" autocomplete="new-password" aria-label="{{lbl_token}}">
+       {{#has_token}}<label><input type="checkbox" name="clear_token" value="1"> {{lbl_clear_token}}</label>{{/has_token}}
+       <input type="submit" value="{{lbl_save}}" class="input"></p>
+</form>
+{{/can_config}}

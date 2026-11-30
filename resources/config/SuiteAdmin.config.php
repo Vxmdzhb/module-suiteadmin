@@ -19,5 +19,8 @@ return [
         'websearch_base_url'    => 'http://127.0.0.1:8803', // websearch (clear-web search)
         'torrentds_base_url'    => 'http://127.0.0.1:8804', // torrentds (torrent DHT indexer)
         'timeout_seconds'       => 2,                        // per-probe network timeout (clamped 1–5)
+        // The onion crawler's admin token, for taking down and pinning mirror
+        // sets (Admin → Engines). Set it on that page; empty turns them off.
+        'onioncrawler_admin_token' => '',
     ],
 ];

@@ -36,6 +36,7 @@ final class SuiteAdminConfig
     private string $websearchBaseUrl    = self::DEFAULT_WEBSEARCH_BASE_URL;
     private string $torrentdsBaseUrl    = self::DEFAULT_TORRENTDS_BASE_URL;
     private int    $timeoutSeconds      = 2;
+    private string $onioncrawlerAdminToken = '';
 
     #[InjectConfig('gitweb_base_url')]
     public function setGitwebBaseUrl(string $v): void { $this->gitwebBaseUrl = self::normaliseBase($v, self::DEFAULT_GITWEB_BASE_URL); }
@@ -49,6 +50,14 @@ final class SuiteAdminConfig
     #[InjectConfig('torrentds_base_url')]
     public function setTorrentdsBaseUrl(string $v): void { $this->torrentdsBaseUrl = self::normaliseBase($v, self::DEFAULT_TORRENTDS_BASE_URL); }
 
+    /**
+     * The onion crawler's admin token (its `--admin-token-file`), which the
+     * mirror-set takedown and pin actions send as a Bearer token. Empty: those
+     * actions are off.
+     */
+    #[InjectConfig('onioncrawler_admin_token')]
+    public function setOnioncrawlerAdminToken(string $v): void { $this->onioncrawlerAdminToken = trim($v); }
+
     #[InjectConfig('timeout_seconds')]
     public function setTimeoutSeconds(int $v): void { $this->timeoutSeconds = max(1, min(self::MAX_TIMEOUT, $v)); }
 
@@ -57,6 +66,7 @@ final class SuiteAdminConfig
     public function websearchBaseUrl(): string    { return $this->websearchBaseUrl; }
     public function torrentdsBaseUrl(): string    { return $this->torrentdsBaseUrl; }
     public function timeoutSeconds(): int         { return $this->timeoutSeconds; }
+    public function onioncrawlerAdminToken(): string { return $this->onioncrawlerAdminToken; }
 
     /**
      * Force a configured backend to a bare http(s) origin. Rejects any other

@@ -14,8 +14,8 @@ namespace AstrX\SuiteAdmin;
  *   * Every target host + scheme comes only from {@see SuiteAdminConfig}
  *     (operator-trusted, normalised to an http(s) origin). Only fixed,
  *     code-controlled paths are ever appended (`/health`, `/healthz`,
- *     `/metrics`, `/api/stats`, `/add`). The onion seed is a POST BODY field,
- *     never spliced into a URL. No user-supplied bytes reach the host/scheme.
+ *     `/metrics`, `/api/stats`, `/add`, and the mirror-set paths below). The
+ *     onion seed is a POST BODY field, never spliced into a URL. No user-supplied bytes reach the host/scheme.
  *     No SSRF surface.
  *   * Redirects are never followed (`follow_location: 0`) and bodies are capped
  *     at {@see MAX_BODY}, so a hostile or huge endpoint cannot make the panel
@@ -31,6 +31,15 @@ namespace AstrX\SuiteAdmin;
  * This class has NO AstrX dependencies beyond {@see SuiteAdminConfig}, so it can
  * be exercised in isolation (see tests/suite_bridge_test.php).
  *
+ * MIRROR SETS: the onion crawler groups the addresses of one site into a
+ * mirror set and flags copies the site doesn't list (likely phishing clones).
+ * {@see mirrorSet()} and {@see mirrorSets()} read them; {@see purgeMirrorSet()}
+ * and {@see pinMirrorRoot()} act on them with the crawler's admin token. A host
+ * goes in a form body or a query value only after {@see onionHost()} has
+ * reduced it to a v3 onion address, so nothing else reaches the engine.
+ *
+ * @phpstan-type MirrorMember array{host:string, status:string, up:bool, last_ok:?int, listed_by:int, publishes_list:bool, pinned:bool}
+ * @phpstan-type MirrorSet array{primary:string, declared:bool, pinned:bool, contested:bool, clones:int, members:list<MirrorMember>}
  * @phpstan-type SeedOutcome array{ok:bool, status:string, http_status:int, ok_count:int, dup:int, blocked:int, invalid:int, capped:int, skipped:int, queued_for_crawl:bool}
  */
 final class SuiteAdminClient
@@ -299,6 +308,225 @@ final class SuiteAdminClient
     }
 
     // -------------------------------------------------------------------------
+    // Onion mirror sets
+    // -------------------------------------------------------------------------
+
+    /** The member statuses the crawler reports. */
+    public const array MIRROR_STATUSES = ['primary', 'mirror', 'clone', 'unverified'];
+
+    /**
+     * A v3 onion address out of what an admin typed (a bare address or a URL),
+     * lowercased, or null.
+     */
+    public static function onionHost(string $input): ?string
+    {
+        $v = strtolower(trim($input));
+        if (str_contains($v, '://')) {
+            $h = parse_url($v, PHP_URL_HOST);
+            $v = is_string($h) ? $h : '';
+        }
+        $v = rtrim(explode(':', explode('/', $v)[0])[0], '.');
+        return preg_match('/^[a-z2-7]{56}\.onion$/', $v) === 1 ? $v : null;
+    }
+
+    /**
+     * The mirror set of `$host`: `ok` false when the crawler can't be asked,
+     * `set` null when the host is in no set.
+     *
+     * @return array{ok:bool, set:?MirrorSet}
+     */
+    public function mirrorSet(string $host): array
+    {
+        $host = self::onionHost($host);
+        if ($host === null) {
+            return ['ok' => false, 'set' => null];
+        }
+        $data = $this->getJson('/api/mirrors?host=' . rawurlencode($host));
+        if ($data === null) {
+            return ['ok' => false, 'set' => null];
+        }
+        return ['ok' => true, 'set' => self::mapSet($data['set'] ?? null)];
+    }
+
+    /**
+     * Sets with clones (`clones`) or contested ones (`contested`), biggest
+     * first.
+     *
+     * @return array{ok:bool, total:int, sets:list<MirrorSet>}
+     */
+    public function mirrorSets(string $filter, int $limit = 20): array
+    {
+        $filter = in_array($filter, ['clones', 'contested'], true) ? $filter : 'clones';
+        $data = $this->getJson('/api/mirror-sets?filter=' . $filter . '&limit=' . max(1, min(100, $limit)));
+        if ($data === null) {
+            return ['ok' => false, 'total' => 0, 'sets' => []];
+        }
+        $sets = [];
+        foreach (is_array($data['sets'] ?? null) ? $data['sets'] : [] as $row) {
+            $set = self::mapSet($row);
+            if ($set !== null) {
+                $sets[] = $set;
+            }
+        }
+        return ['ok' => true, 'total' => max(0, self::i($data['total'] ?? null)), 'sets' => $sets];
+    }
+
+    /**
+     * Take down every address of `$host`'s set: the crawler deletes their pages
+     * and blocks them for good. `status`: done, no_token, invalid, forbidden,
+     * unreachable, busy, error; with done, the hosts and pages removed.
+     *
+     * @return array{status:string, hosts:list<string>, pages:int}
+     */
+    public function purgeMirrorSet(string $host): array
+    {
+        return $this->purge('/purge-set', $host);
+    }
+
+    /**
+     * Take down one address only (a clone, say): its pages deleted, the
+     * address blocked, the rest of its set untouched. Same answer as
+     * {@see purgeMirrorSet()}.
+     *
+     * @return array{status:string, hosts:list<string>, pages:int}
+     */
+    public function purgeHost(string $host): array
+    {
+        return $this->purge('/purge', $host);
+    }
+
+    /** @return array{status:string, hosts:list<string>, pages:int} */
+    private function purge(string $path, string $host): array
+    {
+        $resp = $this->adminPost($path, $host, []);
+        if (is_string($resp)) {
+            return ['status' => $resp, 'hosts' => [], 'pages' => 0];
+        }
+        $hosts = [];
+        $pages = 0;
+        foreach (is_array($resp['purged'] ?? null) ? $resp['purged'] : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $h = self::onionHost(is_string($row['host'] ?? null) ? $row['host'] : '');
+            if ($h !== null) {
+                $hosts[] = $h;
+                $pages += max(0, self::i($row['pages_removed'] ?? null));
+            }
+        }
+        return ['status' => 'done', 'hosts' => $hosts, 'pages' => $pages];
+    }
+
+    /**
+     * Pin `$host` as the real root of its set, or unpin it. Same statuses as
+     * {@see purgeMirrorSet()}.
+     */
+    public function pinMirrorRoot(string $host, bool $on): string
+    {
+        $resp = $this->adminPost('/mirrors/pin', $host, ['pin' => $on ? '1' : '0']);
+        return is_string($resp) ? $resp : 'done';
+    }
+
+    /**
+     * POST a host to one of the crawler's admin endpoints. The decoded answer,
+     * or the failure as a status word.
+     *
+     * @param array<string,string> $extra
+     * @return array<mixed>|string
+     */
+    private function adminPost(string $path, string $host, array $extra): array|string
+    {
+        $token = $this->config->onioncrawlerAdminToken();
+        if ($token === '') {
+            return 'no_token';
+        }
+        $host = self::onionHost($host);
+        if ($host === null) {
+            return 'invalid';
+        }
+        $resp = $this->request(
+            $this->config->onioncrawlerBaseUrl() . $path,
+            'POST',
+            http_build_query(['host' => $host] + $extra, '', '&', PHP_QUERY_RFC3986),
+            'application/x-www-form-urlencoded',
+            (float) $this->config->timeoutSeconds(),
+            $token,
+        );
+        if ($resp === null) {
+            return 'unreachable';
+        }
+        return match (true) {
+            $resp['status'] === 401, $resp['status'] === 403 => 'forbidden',
+            $resp['status'] === 503 => 'busy',
+            $resp['status'] !== 200 => 'error',
+            default => (static function (string $body): array|string {
+                /** @var mixed $d */
+                $d = json_decode($body, true);
+                return is_array($d) ? $d : 'error';
+            })($resp['body']),
+        };
+    }
+
+    /** @return array<mixed>|null */
+    private function getJson(string $pathAndQuery): ?array
+    {
+        $resp = $this->request(
+            $this->config->onioncrawlerBaseUrl() . $pathAndQuery,
+            'GET',
+            null,
+            null,
+            (float) $this->config->timeoutSeconds(),
+        );
+        if ($resp === null || $resp['status'] !== 200) {
+            return null;
+        }
+        /** @var mixed $data */
+        $data = json_decode($resp['body'], true);
+        return is_array($data) ? $data : null;
+    }
+
+    /** @return MirrorSet|null */
+    private static function mapSet(mixed $row): ?array
+    {
+        if (!is_array($row)) {
+            return null;
+        }
+        $members = [];
+        foreach (is_array($row['members'] ?? null) ? $row['members'] : [] as $m) {
+            if (!is_array($m)) {
+                continue;
+            }
+            $host = self::onionHost(is_string($m['host'] ?? null) ? $m['host'] : '');
+            $status = is_string($m['status'] ?? null) ? $m['status'] : '';
+            if ($host === null || !in_array($status, self::MIRROR_STATUSES, true)) {
+                continue;
+            }
+            $lastOk = $m['last_ok'] ?? null;
+            $members[] = [
+                'host'           => $host,
+                'status'         => $status,
+                'up'             => ($m['up'] ?? false) === true,
+                'last_ok'        => is_int($lastOk) || is_float($lastOk) ? (int) $lastOk : null,
+                'listed_by'      => max(0, self::i($m['listed_by'] ?? null)),
+                'publishes_list' => ($m['publishes_list'] ?? false) === true,
+                'pinned'         => ($m['pinned'] ?? false) === true,
+            ];
+        }
+        if ($members === []) {
+            return null;
+        }
+        $primary = self::onionHost(is_string($row['primary'] ?? null) ? $row['primary'] : '');
+        return [
+            'primary'   => $primary ?? $members[0]['host'],
+            'declared'  => ($row['declared'] ?? false) === true,
+            'pinned'    => ($row['pinned'] ?? false) === true,
+            'contested' => ($row['contested'] ?? false) === true,
+            'clones'    => max(0, self::i($row['clones'] ?? null)),
+            'members'   => $members,
+        ];
+    }
+
+    // -------------------------------------------------------------------------
     // Metrics parsing (Prometheus text OR JSON) — public static for isolation
     // -------------------------------------------------------------------------
 
@@ -460,9 +688,12 @@ final class SuiteAdminClient
      *
      * @return array{status:int, content_type:string, body:string}|null
      */
-    private function request(string $url, string $method, ?string $body, ?string $contentType, float $timeout): ?array
+    private function request(string $url, string $method, ?string $body, ?string $contentType, float $timeout, string $bearer = ''): ?array
     {
         $header = "Accept: application/json, text/plain, */*\r\nConnection: close\r\n";
+        if ($bearer !== '' && preg_match('/^[\x21-\x7e]+$/', $bearer) === 1) {
+            $header .= 'Authorization: Bearer ' . $bearer . "\r\n";
+        }
         $http   = [
             'method'          => $method,
             'timeout'         => max(0.1, $timeout),
