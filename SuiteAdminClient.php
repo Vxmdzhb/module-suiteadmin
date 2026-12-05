@@ -55,6 +55,11 @@ final class SuiteAdminClient
     /**
      * Probe all four engines and return one render-ready status row each.
      *
+     * Each engine is asked first at its own liveness route: /health for
+     * gitweb, the onion crawler and torrentds (JSON), /healthz for websearch
+     * (a plain "ok"). The fallbacks only matter for an engine of another
+     * version.
+     *
      * @return list<array{
      *   name:string, label:string, up:bool, latency_ms:?float, health_path:string,
      *   error:string, control:string,
@@ -72,7 +77,7 @@ final class SuiteAdminClient
             ),
             $this->probeEngine(
                 'onioncrawler', 'Onion search / crawler',
-                $this->config->onioncrawlerBaseUrl(), '/healthz', '/metrics',
+                $this->config->onioncrawlerBaseUrl(), '/health', '/metrics',
                 ['onioncrawler_pages', 'onioncrawler_hosts', 'onioncrawler_frontier_queued'],
                 'onion_seed' // POST /add is wired below
             ),
