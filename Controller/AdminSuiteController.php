@@ -57,8 +57,9 @@ use AstrX\Admin\AdminPermission;
 final class AdminSuiteController extends AbstractController
 {
     private const FORM = 'admin_suite';
-    private const array VIEWS = ['', 'onion', 'onion_seeds', 'onion_removed', 'torrents'];
+    private const array VIEWS = ['', 'web', 'web_removed', 'onion', 'onion_seeds', 'onion_removed', 'torrents'];
     private const int PER_PAGE = 50;
+    private const array ONION_STATES = ['active', 'blocked', 'trapped', 'dead'];
 
     public function __construct(
         DiagnosticsCollector                    $collector,
@@ -111,9 +112,9 @@ final class AdminSuiteController extends AbstractController
         $this->ctx->set('self_url', $selfUrl);
         if ($view !== '') {
             match ($view) {
-                'onion'         => $this->onionView(),
+                'web', 'onion'  => $this->indexView($view),
                 'onion_seeds'   => $this->onionSeedsView(),
-                'onion_removed' => $this->onionRemovedView(),
+                'web_removed', 'onion_removed' => $this->removedView($view === 'web_removed' ? 'web' : 'onion'),
                 default         => $this->torrentsView(),
             };
             return $this->ok();
@@ -156,6 +157,8 @@ final class AdminSuiteController extends AbstractController
             $this->ctx->set('view_' . $key, $v === $view);
         }
         $this->ctx->set('view_tabs', $tabs);
+        $this->ctx->set('view_index', $view === 'web' || $view === 'onion');
+        $this->ctx->set('view_removed', $view === 'web_removed' || $view === 'onion_removed');
     }
 
     /**
@@ -181,10 +184,14 @@ final class AdminSuiteController extends AbstractController
         if ($view === '' || !in_array($view, self::VIEWS, true)) {
             return $selfUrl;
         }
+        $host = self::mStr($posted, 'back_host', '');
+        $state = self::mStr($posted, 'back_state', '');
         return $this->viewUrl($view, [
-            'host' => SuiteAdminClient::onionHost(self::mStr($posted, 'back_host', '')) ?? '',
-            'q'    => mb_substr(trim(self::mStr($posted, 'back_q', '')), 0, 200),
-            'p'    => max(1, min(10000, self::mInt($posted, 'back_page', 1))),
+            'host'  => $view === 'web' ? SuiteAdminClient::webHost($host) : (SuiteAdminClient::onionHost($host) ?? ''),
+            'show'  => self::mStr($posted, 'back_show', '') === 'pages' ? 'pages' : '',
+            'state' => in_array($state, self::ONION_STATES, true) ? $state : '',
+            'q'     => mb_substr(trim(self::mStr($posted, 'back_q', '')), 0, 200),
+            'p'     => max(1, min(10000, self::mInt($posted, 'back_page', 1))),
         ]);
     }
 
@@ -203,58 +210,98 @@ final class AdminSuiteController extends AbstractController
             fn(int $p): string => $this->viewUrl($view, $args + ['p' => $p])));
     }
 
-    /** Every onion host, or one host's pages; each can be taken out. */
-    private function onionView(): void
+    /**
+     * The web or the onion index: every site, all their pages together, or
+     * one site's pages; each site and page can be taken out.
+     */
+    private function indexView(string $engine): void
     {
-        $host  = SuiteAdminClient::onionHost(self::queryStr($this->request, 'host')) ?? '';
+        $onion = $engine === 'onion';
+        $rawHost = self::queryStr($this->request, 'host');
+        $host  = $onion ? (SuiteAdminClient::onionHost($rawHost) ?? '') : SuiteAdminClient::webHost($rawHost);
+        $all   = $host === '' && self::queryStr($this->request, 'show') === 'pages';
         $q     = mb_substr(trim(self::queryStr($this->request, 'q')), 0, 100);
-        $state = self::queryStr($this->request, 'state');
-        $state = in_array($state, ['active', 'blocked', 'trapped', 'dead'], true) ? $state : '';
+        $state = $onion ? self::queryStr($this->request, 'state') : '';
+        $state = in_array($state, self::ONION_STATES, true) ? $state : '';
+        $sort  = !$onion && self::queryStr($this->request, 'sort') === 'host' ? 'host' : 'pages';
         $page  = max(1, min(10000, self::queryInt($this->request, 'p', 1)));
-        $canRemove = $this->gate->can(AdminPermission::BAN_CREATE) && $this->config->onioncrawlerAdminToken() !== '';
+        $canRemove = $this->gate->can(AdminPermission::BAN_CREATE) && (!$onion || $this->config->onioncrawlerAdminToken() !== '');
         $when = static fn(int $t): string => $t > 0 ? gmdate('Y-m-d H:i', $t) : '—';
-        $this->ctx->set('onion_host', $host);
-        $this->ctx->set('onion_of_host', $host !== '');
-        $this->ctx->set('onion_q', $q);
-        $this->ctx->set('onion_all_url', $this->viewUrl('onion'));
+
+        $this->ctx->set('idx_engine', $engine);
+        $this->ctx->set('idx_onion', $onion);
+        $this->ctx->set('idx_heading', $this->t->t($onion ? 'suiteadmin.onion.heading' : 'suiteadmin.web.heading'));
+        $this->ctx->set('idx_intro', $this->t->t($onion ? 'suiteadmin.onion.intro' : 'suiteadmin.web.intro'));
+        $this->ctx->set('idx_host', $host);
+        $this->ctx->set('idx_of_host', $host !== '');
+        $this->ctx->set('idx_all', $all);
+        $this->ctx->set('idx_pages_mode', $host !== '' || $all);
+        $this->ctx->set('idx_sites_mode', $host === '' && !$all);
+        $this->ctx->set('idx_q', $q);
+        $this->ctx->set('idx_sort_host', $sort === 'host');
+        $this->ctx->set('idx_sites_url', $this->viewUrl($engine));
+        $this->ctx->set('idx_all_pages_url', $this->viewUrl($engine, ['show' => 'pages']));
         $this->ctx->set('can_remove', $canRemove);
+        $this->ctx->set('needs_token', $onion && $this->config->onioncrawlerAdminToken() === '');
+        $this->ctx->set('back_view', $engine);
         $this->ctx->set('back_host', $host);
+        $this->ctx->set('back_show', $all ? 'pages' : '');
+        $this->ctx->set('back_state', $state);
         $this->ctx->set('back_q', $q);
         $this->ctx->set('back_page', $page);
         $states = [];
-        foreach (['', 'active', 'blocked', 'trapped', 'dead'] as $st) {
+        foreach (['', ...self::ONION_STATES] as $st) {
             $states[] = ['value' => $st, 'label' => $this->t->t('suiteadmin.onion.state.' . ($st === '' ? 'all' : $st)), 'selected' => $st === $state];
         }
         $this->ctx->set('onion_states', $states);
-        if ($host !== '') {
-            $r = $this->client->onionPages($host, $q, $page, self::PER_PAGE);
-            $rows = array_map(static fn(array $p): array => [
-                'url' => $p['url'], 'title' => $p['title'] !== '' ? $p['title'] : '—', 'fetched' => $when($p['fetched_at']),
-                'status' => $p['status'] > 0 ? (string) $p['status'] : '—',
-            ], $r['pages']);
+
+        if ($host !== '' || $all) {
+            $r = $onion ? $this->client->onionPages($host, $q, $page, self::PER_PAGE) : $this->client->webPages($host, $q, $page, self::PER_PAGE);
+            $rows = [];
+            foreach ($r['pages'] as $p) {
+                $rows[] = [
+                    'url' => $p['url'], 'href' => $onion ? '' : SuiteAdminClient::safeHref($p['url']), 'has_href' => !$onion,
+                    'title' => $p['title'] !== '' ? $p['title'] : '—', 'site' => $p['host'],
+                    'site_url' => $p['host'] !== '' ? $this->viewUrl($engine, ['host' => $p['host']]) : '',
+                    'fetched' => $when($p['fetched_at']), 'status' => $p['status'] > 0 ? (string) $p['status'] : '—',
+                    'removable' => $canRemove && ($onion ? SuiteAdminClient::onionUrl($p['url']) !== null : SuiteAdminClient::safeHref($p['url']) !== '#'),
+                ];
+            }
             $this->ctx->set('page_rows', $rows);
             $this->ctx->set('has_page_rows', $rows !== []);
-            $this->paging('onion', ['host' => $host, 'q' => $q], $page, $r['total'], 'suiteadmin.list.n_pages');
+            $this->paging($engine, ['host' => $host, 'show' => $all ? 'pages' : '', 'q' => $q], $page, $r['total'], 'suiteadmin.list.n_pages');
         } else {
-            $r = $this->client->onionHosts($q, $state, 'pages', $page, self::PER_PAGE);
             $rows = [];
-            foreach ($r['hosts'] as $h) {
-                $rows[] = [
-                    'host'      => $h['host'],
-                    'title'     => $h['title'],
-                    'has_title' => $h['title'] !== '',
-                    'state'     => $this->t->t('suiteadmin.onion.state.' . (in_array($h['state'], ['active', 'blocked', 'trapped', 'dead'], true) ? $h['state'] : 'active'))
+            if ($onion) {
+                $r = $this->client->onionHosts($q, $state, 'pages', $page, self::PER_PAGE);
+                foreach ($r['hosts'] as $h) {
+                    $rows[] = [
+                        'host' => $h['host'], 'title' => $h['title'] !== '' ? $h['title'] : '—', 'pages' => $h['pages'],
+                        'state' => $this->t->t('suiteadmin.onion.state.' . (in_array($h['state'], self::ONION_STATES, true) ? $h['state'] : 'active'))
                                    . ($h['reason'] !== '' ? ' (' . $h['reason'] . ')' : ''),
-                    'pages'     => $h['pages'],
-                    'up'        => $this->t->t($h['up'] ? 'suiteadmin.up' : 'suiteadmin.down'),
-                    'last_ok'   => $when($h['last_ok']),
-                    'pages_url' => $this->viewUrl('onion', ['host' => $h['host']]),
-                    'removable' => $canRemove && $h['state'] !== 'blocked' && SuiteAdminClient::onionHost($h['host']) !== null,
-                ];
+                        'up' => $this->t->t($h['up'] ? 'suiteadmin.up' : 'suiteadmin.down'),
+                        'fetched' => $when($h['last_ok']),
+                        'pages_url' => $this->viewUrl('onion', ['host' => $h['host']]),
+                        'removable' => $canRemove && $h['state'] !== 'blocked' && SuiteAdminClient::onionHost($h['host']) !== null,
+                    ];
+                }
+                $total = $r['total'];
+            } else {
+                $r = $this->client->webHosts($q, $sort, $page, self::PER_PAGE);
+                foreach ($r['hosts'] as $h) {
+                    $rows[] = [
+                        'host' => $h['host'], 'title' => $h['title'] !== '' ? $h['title'] : '—', 'pages' => $h['pages'],
+                        'fetched' => $when($h['last_fetched']),
+                        'pages_url' => $this->viewUrl('web', ['host' => $h['host']]),
+                        'removable' => $canRemove,
+                    ];
+                }
+                $total = $r['total'];
             }
             $this->ctx->set('host_rows', $rows);
             $this->ctx->set('has_host_rows', $rows !== []);
-            $this->paging('onion', ['q' => $q, 'state' => $state], $page, $r['total'], 'suiteadmin.list.n_hosts');
+            $this->paging($engine, ['q' => $q, 'state' => $state, 'sort' => $sort === 'host' ? 'host' : ''], $page, $total,
+                $onion ? 'suiteadmin.list.n_hosts' : 'suiteadmin.list.n_sites');
         }
         $this->ctx->set('engine_down', !$r['ok']);
     }
@@ -281,13 +328,20 @@ final class AdminSuiteController extends AbstractController
         $this->paging('onion_seeds', [], $page, $r['queued_total'], 'suiteadmin.list.n_queued');
     }
 
-    /** What was taken out of the onion index, to allow again. */
-    private function onionRemovedView(): void
+    /** What was taken out of the web or the onion index, to allow again. */
+    private function removedView(string $engine): void
     {
-        $r = $this->client->onionRemoved();
-        $canRemove = $this->gate->can(AdminPermission::BAN_CREATE) && $this->config->onioncrawlerAdminToken() !== '';
+        $onion = $engine === 'onion';
+        $r = $onion ? $this->client->onionRemoved() : $this->client->webRemoved();
+        $canRemove = $this->gate->can(AdminPermission::BAN_CREATE) && (!$onion || $this->config->onioncrawlerAdminToken() !== '');
         $this->ctx->set('engine_down', !$r['ok']);
         $this->ctx->set('can_remove', $canRemove);
+        $this->ctx->set('needs_token', $onion && $this->config->onioncrawlerAdminToken() === '');
+        $this->ctx->set('idx_engine', $engine);
+        $this->ctx->set('back_view', $engine . '_removed');
+        $this->ctx->set('rm_heading', $this->t->t($onion ? 'suiteadmin.onion.removed.heading' : 'suiteadmin.web.removed.heading'));
+        $this->ctx->set('rm_intro', $this->t->t($onion ? 'suiteadmin.onion.removed.intro' : 'suiteadmin.web.removed.intro'));
+        $this->ctx->set('lbl_removed_hosts', $this->t->t($onion ? 'suiteadmin.onion.removed.hosts' : 'suiteadmin.web.removed.hosts'));
         $hosts = array_map(static fn(string $h): array => ['value' => $h], $r['hosts']);
         $urls  = array_map(static fn(string $u): array => ['value' => $u], $r['urls']);
         $this->ctx->set('removed_hosts', $hosts);
@@ -352,7 +406,8 @@ final class AdminSuiteController extends AbstractController
             'remove_host'  => $this->takedown($posted, false),
             'pin', 'unpin' => $this->pin($posted, self::mStr($posted, 'action', '') === 'pin'),
             'onion_seed_add', 'onion_seed_remove' => $this->onionSeedFile($posted, self::mStr($posted, 'action', '') === 'onion_seed_add'),
-            'onion_remove_host', 'onion_remove_url', 'onion_allow_host', 'onion_allow_url' => $this->onionRemove($posted),
+            'onion_remove_host', 'onion_remove_url', 'onion_allow_host', 'onion_allow_url',
+            'web_remove_host', 'web_remove_url', 'web_allow_host', 'web_allow_url' => $this->indexRemove($posted),
             'torrent_remove' => $this->torrentRemove($posted),
             default        => null,
         };
@@ -533,32 +588,49 @@ final class AdminSuiteController extends AbstractController
     }
 
     /**
-     * Take an onion host or page out of the index, or allow it again.
+     * Take a site or a page out of the web or the onion index, or allow it
+     * again: `{web|onion}_{remove|allow}_{host|url}`.
      *
      * @param array<string,mixed> $posted
      */
-    private function onionRemove(array $posted): null
+    private function indexRemove(array $posted): null
     {
         if ($this->gate->cannot(AdminPermission::BAN_CREATE)) {
             $this->flash->set('error', $this->t->t('admin.forbidden'));
             return null;
         }
         $action = self::mStr($posted, 'action', '');
-        $remove = str_starts_with($action, 'onion_remove_');
+        $onion  = str_starts_with($action, 'onion_');
+        $remove = str_contains($action, '_remove_');
         $kind   = str_ends_with($action, '_host') ? 'host' : 'url';
         $value  = trim(self::mStr($posted, 'value', ''));
-        $r = $this->client->onionRemove($kind, $value, $remove);
-        if ($r['status'] !== 'done') {
-            $this->flash->set('error', $this->failure($r['status']));
+        if ($onion) {
+            $r = $this->client->onionRemove($kind, $value, $remove);
+            $status = $r['status'];
+            $count  = $r['pages'];
+        } else {
+            $r = $this->client->webRemove($kind, $value, $remove);
+            $status = $r['status'];
+            $count  = $r['seeds'];
+        }
+        if ($status !== 'done') {
+            $this->flash->set('error', $onion ? $this->failure($status) : $this->t->t(match ($status) {
+                'invalid'     => 'suiteadmin.web.invalid',
+                'unreachable' => 'suiteadmin.web.unreachable',
+                default       => 'suiteadmin.web.error',
+            }));
             return null;
         }
         $this->flash->set('success', $this->t->t(match (true) {
-            $remove && $kind === 'host' => 'suiteadmin.onion.removed_host',
-            $remove                     => 'suiteadmin.onion.removed_url',
-            default                     => 'suiteadmin.onion.allowed',
-        }, ['pages' => $r['pages']]));
-        $this->audit->log($remove ? 'suite.onion_remove' : 'suite.onion_allow', $kind === 'host' ? $value : 'onioncrawler',
-            $kind . ' ' . mb_substr($value, 0, 300) . ' pages=' . $r['pages'])->drainTo($this->collector);
+            $onion && $remove && $kind === 'host' => 'suiteadmin.onion.removed_host',
+            $onion && $remove                     => 'suiteadmin.onion.removed_url',
+            $remove && $kind === 'host'           => 'suiteadmin.web.removed_host',
+            $remove                               => 'suiteadmin.web.removed_url',
+            default                               => 'suiteadmin.onion.allowed',
+        }, ['pages' => $count, 'seeds' => $count]));
+        $engine = $onion ? 'onion' : 'web';
+        $this->audit->log($remove ? "suite.{$engine}_remove" : "suite.{$engine}_allow", $kind === 'host' ? $value : $engine,
+            $kind . ' ' . mb_substr($value, 0, 300) . ' count=' . $count)->drainTo($this->collector);
         return null;
     }
 
@@ -787,13 +859,18 @@ final class AdminSuiteController extends AbstractController
             'lbl_state'       => 'suiteadmin.list.state',
             'lbl_show'        => 'suiteadmin.list.show',
             'lbl_none_here'   => 'suiteadmin.list.none',
-            'lbl_onion_heading' => 'suiteadmin.onion.heading',
-            'lbl_onion_intro' => 'suiteadmin.onion.intro',
             'lbl_onion_token' => 'suiteadmin.onion.need_token',
-            'lbl_all_hosts'   => 'suiteadmin.onion.all_hosts',
-            'col_host'        => 'suiteadmin.onion.col.host',
             'col_state'       => 'suiteadmin.onion.col.state',
             'col_pages'       => 'suiteadmin.onion.col.pages',
+            'col_site'        => 'suiteadmin.index.col.site',
+            'col_title'       => 'suiteadmin.index.col.title',
+            'lbl_show_what'   => 'suiteadmin.index.show_what',
+            'lbl_mode_sites'  => 'suiteadmin.index.mode_sites',
+            'lbl_mode_pages'  => 'suiteadmin.index.mode_pages',
+            'lbl_mode_site'   => 'suiteadmin.index.mode_site',
+            'lbl_sort'        => 'suiteadmin.index.sort',
+            'lbl_sort_pages'  => 'suiteadmin.index.sort_pages',
+            'lbl_sort_host'   => 'suiteadmin.index.sort_host',
             'col_page'        => 'suiteadmin.onion.col.page',
             'col_fetched'     => 'suiteadmin.onion.col.fetched',
             'col_http'        => 'suiteadmin.onion.col.http',
@@ -811,8 +888,6 @@ final class AdminSuiteController extends AbstractController
             'lbl_queued_heading'   => 'suiteadmin.seedfile.queued',
             'lbl_queued_intro'     => 'suiteadmin.seedfile.queued_intro',
             'col_when'        => 'suiteadmin.seedfile.col.when',
-            'lbl_removed_heading' => 'suiteadmin.onion.removed.heading',
-            'lbl_removed_intro' => 'suiteadmin.onion.removed.intro',
             'lbl_removed_none'  => 'suiteadmin.onion.removed.none',
             'lbl_removed_hosts' => 'suiteadmin.onion.removed.hosts',
             'lbl_removed_urls'  => 'suiteadmin.onion.removed.urls',

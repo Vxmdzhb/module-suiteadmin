@@ -146,70 +146,78 @@
 {{/can_config}}
 {{/view_status}}
 
-{{#view_onion}}
-<h3>{{lbl_onion_heading}}{{#onion_of_host}}: <code class="break-all">{{onion_host}}</code>{{/onion_of_host}}</h3>
-<p>{{lbl_onion_intro}}</p>
-{{^can_remove}}<p><em>{{lbl_onion_token}}</em></p>{{/can_remove}}
-{{#onion_of_host}}<p><a href="{{onion_all_url}}">&larr; {{lbl_all_hosts}}</a></p>{{/onion_of_host}}
+{{#view_index}}
+<h3>{{idx_heading}}{{#idx_of_host}}: <code class="break-all">{{idx_host}}</code>{{/idx_of_host}}</h3>
+<p>{{idx_intro}}</p>
+{{#needs_token}}<p><em>{{lbl_onion_token}}</em></p>{{/needs_token}}
+<p class="admin-tabs">{{lbl_show_what}}:
+  {{#idx_sites_mode}}<strong>{{lbl_mode_sites}}</strong>{{/idx_sites_mode}}{{^idx_sites_mode}}<a href="{{idx_sites_url}}">{{lbl_mode_sites}}</a>{{/idx_sites_mode}} &nbsp;
+  {{#idx_all}}<strong>{{lbl_mode_pages}}</strong>{{/idx_all}}{{^idx_all}}<a href="{{idx_all_pages_url}}">{{lbl_mode_pages}}</a>{{/idx_all}}
+  {{#idx_of_host}} &nbsp; <strong>{{lbl_mode_site}} {{idx_host}}</strong>{{/idx_of_host}}</p>
 <form method="GET" action="{{self_url}}">
   {{#route_fields}}<input type="hidden" name="{{name}}" value="{{value}}">{{/route_fields}}
   {{&sid_input}}
-  <input type="hidden" name="view" value="onion">
-  {{#onion_of_host}}<input type="hidden" name="host" value="{{onion_host}}">{{/onion_of_host}}
-  <p><label for="onion_q">{{lbl_filter}}:</label>
-     <input type="search" name="q" id="onion_q" value="{{onion_q}}" class="input" size="40" maxlength="100" spellcheck="false" autocomplete="off">
-     {{^onion_of_host}}<label for="onion_state">{{lbl_state}}:</label>
-     <select name="state" id="onion_state" class="input">{{#onion_states}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/onion_states}}</select>{{/onion_of_host}}
+  <input type="hidden" name="view" value="{{idx_engine}}">
+  {{#idx_of_host}}<input type="hidden" name="host" value="{{idx_host}}">{{/idx_of_host}}
+  {{#idx_all}}<input type="hidden" name="show" value="pages">{{/idx_all}}
+  <p><label for="idx_q">{{lbl_filter}}:</label>
+     <input type="search" name="q" id="idx_q" value="{{idx_q}}" class="input" size="40" maxlength="100" spellcheck="false" autocomplete="off">
+     {{#idx_sites_mode}}{{#idx_onion}}<label for="idx_state">{{lbl_state}}:</label>
+     <select name="state" id="idx_state" class="input">{{#onion_states}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/onion_states}}</select>{{/idx_onion}}
+     {{^idx_onion}}<label for="idx_sort">{{lbl_sort}}:</label>
+     <select name="sort" id="idx_sort" class="input"><option value="pages">{{lbl_sort_pages}}</option><option value="host"{{#idx_sort_host}} selected{{/idx_sort_host}}>{{lbl_sort_host}}</option></select>{{/idx_onion}}{{/idx_sites_mode}}
      <input type="submit" value="{{lbl_show}}" class="input"></p>
 </form>
 {{#engine_down}}<p><em>{{lbl_engine_down}}</em></p>{{/engine_down}}
 {{^engine_down}}
 <p>{{list_summary}}</p>
 {{#list_pager}}{{> pagination}}{{/list_pager}}
-{{^onion_of_host}}
+{{#idx_sites_mode}}
 {{^has_host_rows}}<p><em>{{lbl_none_here}}</em></p>{{/has_host_rows}}
 {{#has_host_rows}}
-<div class="table-scroll" tabindex="0" role="region" aria-label="{{lbl_onion_heading}}">
+<div class="table-scroll" tabindex="0" role="region" aria-label="{{idx_heading}}">
 <table class="input wide collapse">
-  <thead><tr class="tl rule-below"><th>{{col_host}}</th><th>{{col_state}}</th><th>{{col_pages}}</th><th>{{col_up}}</th><th>{{col_last_ok}}</th><th></th></tr></thead>
+  <thead><tr class="tl rule-below"><th>{{col_site}}</th><th>{{col_title}}</th>{{#idx_onion}}<th>{{col_state}}</th>{{/idx_onion}}<th>{{col_pages}}</th>{{#idx_onion}}<th>{{col_up}}</th>{{/idx_onion}}<th>{{col_fetched}}</th><th></th></tr></thead>
   <tbody>
   {{#host_rows}}
-  <tr class="vtop rule-dashed"><td><a href="{{pages_url}}"><code class="break-all">{{host}}</code></a>{{#has_title}}<br><small>{{title}}</small>{{/has_title}}</td><td><small>{{state}}</small></td><td>{{pages}}</td><td>{{up}}</td><td><small>{{last_ok}}</small></td>
-    <td>{{#removable}}<form method="POST" class="inline"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}">
-      <input type="hidden" name="action" value="onion_remove_host"><input type="hidden" name="value" value="{{host}}">
-      <input type="hidden" name="back_view" value="onion"><input type="hidden" name="back_q" value="{{back_q}}"><input type="hidden" name="back_page" value="{{back_page}}">
+  <tr class="vtop rule-dashed"><td><a href="{{pages_url}}"><code class="break-all">{{host}}</code></a></td><td class="break-all">{{title}}</td>{{#idx_onion}}<td><small>{{state}}</small></td>{{/idx_onion}}<td>{{pages}}</td>{{#idx_onion}}<td>{{up}}</td>{{/idx_onion}}<td><small>{{fetched}}</small></td>
+    <td><a href="{{pages_url}}" class="input">{{lbl_show_pages}}</a>
+      {{#removable}}<form method="POST" class="inline"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}">
+      <input type="hidden" name="action" value="{{idx_engine}}_remove_host"><input type="hidden" name="value" value="{{host}}"><input type="hidden" name="back_view" value="{{back_view}}"><input type="hidden" name="back_host" value="{{back_host}}"><input type="hidden" name="back_show" value="{{back_show}}"><input type="hidden" name="back_state" value="{{back_state}}"><input type="hidden" name="back_q" value="{{back_q}}"><input type="hidden" name="back_page" value="{{back_page}}">
       <button type="submit" class="input" aria-label="{{lbl_remove_host}} {{host}}">{{lbl_remove_host}}</button></form>{{/removable}}</td></tr>
   {{/host_rows}}
   </tbody>
 </table>
 </div>
 {{/has_host_rows}}
-{{/onion_of_host}}
-{{#onion_of_host}}
+{{/idx_sites_mode}}
+{{#idx_pages_mode}}
 {{^has_page_rows}}<p><em>{{lbl_none_here}}</em></p>{{/has_page_rows}}
 {{#has_page_rows}}
-<div class="table-scroll" tabindex="0" role="region" aria-label="{{lbl_onion_heading}}">
+<div class="table-scroll" tabindex="0" role="region" aria-label="{{idx_heading}}">
 <table class="input wide collapse">
-  <thead><tr class="tl rule-below"><th>{{col_page}}</th><th>{{col_http}}</th><th>{{col_fetched}}</th><th></th></tr></thead>
+  <thead><tr class="tl rule-below"><th>{{col_title}}</th><th>{{col_page}}</th>{{#idx_all}}<th>{{col_site}}</th>{{/idx_all}}<th>{{col_http}}</th><th>{{col_fetched}}</th><th></th></tr></thead>
   <tbody>
   {{#page_rows}}
-  <tr class="vtop rule-dashed"><td>{{title}}<br><small><code class="break-all">{{url}}</code></small></td><td>{{status}}</td><td><small>{{fetched}}</small></td>
-    <td>{{#can_remove}}<form method="POST" class="inline"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}">
-      <input type="hidden" name="action" value="onion_remove_url"><input type="hidden" name="value" value="{{url}}">
-      <input type="hidden" name="back_view" value="onion"><input type="hidden" name="back_host" value="{{back_host}}"><input type="hidden" name="back_q" value="{{back_q}}"><input type="hidden" name="back_page" value="{{back_page}}">
-      <button type="submit" class="input" aria-label="{{lbl_remove_page}} {{url}}">{{lbl_remove_page}}</button></form>{{/can_remove}}</td></tr>
+  <tr class="vtop rule-dashed"><td class="break-all">{{title}}</td>
+    <td><small>{{#has_href}}<a href="{{href}}" rel="noopener noreferrer nofollow" class="break-all">{{url}}</a>{{/has_href}}{{^has_href}}<code class="break-all">{{url}}</code>{{/has_href}}</small></td>
+    {{#idx_all}}<td><small><a href="{{site_url}}" class="break-all">{{site}}</a></small></td>{{/idx_all}}
+    <td>{{status}}</td><td><small>{{fetched}}</small></td>
+    <td>{{#removable}}<form method="POST" class="inline"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}">
+      <input type="hidden" name="action" value="{{idx_engine}}_remove_url"><input type="hidden" name="value" value="{{url}}"><input type="hidden" name="back_view" value="{{back_view}}"><input type="hidden" name="back_host" value="{{back_host}}"><input type="hidden" name="back_show" value="{{back_show}}"><input type="hidden" name="back_state" value="{{back_state}}"><input type="hidden" name="back_q" value="{{back_q}}"><input type="hidden" name="back_page" value="{{back_page}}">
+      <button type="submit" class="input" aria-label="{{lbl_remove_page}} {{url}}">{{lbl_remove_page}}</button></form>{{/removable}}</td></tr>
   {{/page_rows}}
   </tbody>
 </table>
 </div>
 {{/has_page_rows}}
-{{#can_remove}}<form method="POST"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}">
-  <input type="hidden" name="action" value="onion_remove_host"><input type="hidden" name="value" value="{{onion_host}}"><input type="hidden" name="back_view" value="onion">
-  <p><button type="submit" class="input">{{lbl_remove_host}} {{onion_host}}</button></p></form>{{/can_remove}}
-{{/onion_of_host}}
+{{#idx_of_host}}{{#can_remove}}<form method="POST"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}">
+  <input type="hidden" name="action" value="{{idx_engine}}_remove_host"><input type="hidden" name="value" value="{{idx_host}}"><input type="hidden" name="back_view" value="{{idx_engine}}">
+  <p><button type="submit" class="input">{{lbl_remove_host}} {{idx_host}}</button></p></form>{{/can_remove}}{{/idx_of_host}}
+{{/idx_pages_mode}}
 {{#list_pager}}{{> pagination}}{{/list_pager}}
 {{/engine_down}}
-{{/view_onion}}
+{{/view_index}}
 
 {{#view_onion_seeds}}
 <h3>{{lbl_seedfile_heading}} ({{seed_count}})</h3>
@@ -255,25 +263,25 @@
 {{/engine_down}}
 {{/view_onion_seeds}}
 
-{{#view_onion_removed}}
-<h3>{{lbl_removed_heading}}</h3>
-<p>{{lbl_removed_intro}}</p>
-{{^can_remove}}<p><em>{{lbl_onion_token}}</em></p>{{/can_remove}}
+{{#view_removed}}
+<h3>{{rm_heading}}</h3>
+<p>{{rm_intro}}</p>
+{{#needs_token}}<p><em>{{lbl_onion_token}}</em></p>{{/needs_token}}
 {{#engine_down}}<p><em>{{lbl_engine_down}}</em></p>{{/engine_down}}
 {{^engine_down}}
 {{^has_removed}}<p><em>{{lbl_removed_none}}</em></p>{{/has_removed}}
 {{#has_removed_hosts}}<h4>{{lbl_removed_hosts}}</h4><ul>
 {{#removed_hosts}}<li><code class="break-all">{{value}}</code>
-  {{#can_remove}}<form method="POST" class="inline"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}"><input type="hidden" name="action" value="onion_allow_host"><input type="hidden" name="value" value="{{value}}"><input type="hidden" name="back_view" value="onion_removed">
+  {{#can_remove}}<form method="POST" class="inline"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}"><input type="hidden" name="action" value="{{idx_engine}}_allow_host"><input type="hidden" name="value" value="{{value}}"><input type="hidden" name="back_view" value="{{back_view}}">
   <button type="submit" class="input" aria-label="{{lbl_allow}} {{value}}">{{lbl_allow}}</button></form>{{/can_remove}}</li>{{/removed_hosts}}
 </ul>{{/has_removed_hosts}}
 {{#has_removed_urls}}<h4>{{lbl_removed_urls}}</h4><ul>
 {{#removed_urls}}<li><code class="break-all">{{value}}</code>
-  {{#can_remove}}<form method="POST" class="inline"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}"><input type="hidden" name="action" value="onion_allow_url"><input type="hidden" name="value" value="{{value}}"><input type="hidden" name="back_view" value="onion_removed">
+  {{#can_remove}}<form method="POST" class="inline"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}"><input type="hidden" name="action" value="{{idx_engine}}_allow_url"><input type="hidden" name="value" value="{{value}}"><input type="hidden" name="back_view" value="{{back_view}}">
   <button type="submit" class="input" aria-label="{{lbl_allow}} {{value}}">{{lbl_allow}}</button></form>{{/can_remove}}</li>{{/removed_urls}}
 </ul>{{/has_removed_urls}}
 {{/engine_down}}
-{{/view_onion_removed}}
+{{/view_removed}}
 
 {{#view_torrents}}
 <h3>{{lbl_torrents_heading}}</h3>

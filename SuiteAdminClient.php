@@ -543,7 +543,7 @@ final class SuiteAdminClient
     /**
      * The stored onion pages, of one host or all.
      *
-     * @return array{ok:bool, total:int, pages:list<array{url:string, title:string, fetched_at:int, status:int}>}
+     * @return array{ok:bool, total:int, pages:list<array{url:string, host:string, title:string, fetched_at:int, status:int}>}
      */
     public function onionPages(string $host, string $q, int $page, int $limit = 50): array
     {
@@ -560,7 +560,8 @@ final class SuiteAdminClient
             if ($url === '') {
                 continue;
             }
-            $pages[] = ['url' => $url, 'title' => self::clean($row['title'] ?? null),
+            $pages[] = ['url' => $url, 'host' => self::onionHost(is_string($row['host'] ?? null) ? $row['host'] : '') ?? '',
+                        'title' => self::clean($row['title'] ?? null),
                         'fetched_at' => max(0, self::i($row['fetched_at'] ?? null)), 'status' => self::i($row['status'] ?? null)];
         }
         return ['ok' => true, 'total' => max(0, self::i($data['total'] ?? null)), 'pages' => $pages];
@@ -701,6 +702,150 @@ final class SuiteAdminClient
             $resp['status'] !== 200 || !is_array($d) => ['status' => 'error', 'pages' => 0],
             default => ['status' => 'done', 'pages' => max(0, self::i($d['pages_removed'] ?? null))],
         };
+    }
+
+    /** A web host name (or bracketed address), lowercased, or ''. */
+    public static function webHost(string $input): string
+    {
+        $h = strtolower(trim($input));
+        return strlen($h) <= 253 && preg_match('/^[a-z0-9]([a-z0-9-]{0,62}\.)*[a-z0-9-]{1,63}$|^\[[0-9a-f:.]+\]$/', $h) === 1 ? $h : '';
+    }
+
+    /** A link target for an engine-given address: http(s) only, else '#'. */
+    public static function safeHref(string $url): string
+    {
+        $scheme = parse_url($url, PHP_URL_SCHEME);
+        return in_array(is_string($scheme) ? strtolower($scheme) : '', ['http', 'https'], true) ? $url : '#';
+    }
+
+    /**
+     * A GET or a POST to the web search engine (it reads parameters from the
+     * query string only): the decoded object, or null.
+     *
+     * @return array<mixed>|null
+     */
+    private function webJson(string $method, string $pathAndQuery): ?array
+    {
+        $resp = $this->request($this->config->websearchBaseUrl() . $pathAndQuery, $method, $method === 'POST' ? '' : null,
+            $method === 'POST' ? 'application/x-www-form-urlencoded' : null, (float) $this->config->timeoutSeconds());
+        if ($resp === null || $resp['status'] !== 200) {
+            return null;
+        }
+        /** @var mixed $data */
+        $data = json_decode($resp['body'], true);
+        return is_array($data) ? $data : null;
+    }
+
+    /**
+     * The sites in the web index: each with its title, its pages and when the
+     * last of them was fetched. `sort`: 'pages' (the most first) or 'host'.
+     *
+     * @return array{ok:bool, total:int, hosts:list<array{host:string, title:string, pages:int, last_fetched:int}>}
+     */
+    public function webHosts(string $q, string $sort, int $page, int $limit = 50): array
+    {
+        $data = $this->webJson('GET', '/api/hosts?q=' . rawurlencode(mb_substr(trim($q), 0, 200))
+            . '&sort=' . ($sort === 'host' ? 'host' : 'pages') . self::paging($page, $limit));
+        if ($data === null) {
+            return ['ok' => false, 'total' => 0, 'hosts' => []];
+        }
+        $hosts = [];
+        foreach (is_array($data['hosts'] ?? null) ? $data['hosts'] : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $host = self::webHost(is_string($row['host'] ?? null) ? $row['host'] : '');
+            if ($host === '') {
+                continue;
+            }
+            $hosts[] = ['host' => $host, 'title' => self::clean($row['title'] ?? null), 'pages' => max(0, self::i($row['pages'] ?? null)),
+                        'last_fetched' => max(0, self::i($row['last_fetched'] ?? null))];
+        }
+        return ['ok' => true, 'total' => max(0, self::i($data['total'] ?? null)), 'hosts' => $hosts];
+    }
+
+    /**
+     * The pages in the web index, of one site or of all, whose address or
+     * title contains `q`, by address.
+     *
+     * @return array{ok:bool, total:int, pages:list<array{url:string, host:string, title:string, fetched_at:int, status:int}>}
+     */
+    public function webPages(string $host, string $q, int $page, int $limit = 50): array
+    {
+        $data = $this->webJson('GET', '/api/pages?host=' . rawurlencode(self::webHost($host)) . '&q=' . rawurlencode(mb_substr(trim($q), 0, 200))
+            . self::paging($page, $limit));
+        if ($data === null) {
+            return ['ok' => false, 'total' => 0, 'pages' => []];
+        }
+        $pages = [];
+        foreach (is_array($data['pages'] ?? null) ? $data['pages'] : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $url = self::clean($row['url'] ?? null, 2000);
+            if ($url === '') {
+                continue;
+            }
+            $h = parse_url($url, PHP_URL_HOST);
+            $pages[] = ['url' => $url, 'host' => self::webHost(is_string($h) ? $h : ''), 'title' => self::clean($row['title'] ?? null),
+                        'fetched_at' => max(0, self::i($row['fetched_at'] ?? null)), 'status' => self::i($row['status'] ?? null)];
+        }
+        return ['ok' => true, 'total' => max(0, self::i($data['total'] ?? null)), 'pages' => $pages];
+    }
+
+    /**
+     * Take a site ('host': it and its subdomains, also out of the seed file)
+     * or one page ('url') out of the web index: out of every answer at once,
+     * never crawled again. With `$remove` false, allow it again.
+     * `status`: done, invalid, unreachable.
+     *
+     * @return array{status:string, seeds:int}
+     */
+    public function webRemove(string $kind, string $value, bool $remove): array
+    {
+        $value = $kind === 'host' ? self::webHost($value) : (strlen(trim($value)) <= 2000 ? trim($value) : '');
+        if ($value === '' || ($kind !== 'host' && $remove && self::safeHref($value) === '#')) {
+            return ['status' => 'invalid', 'seeds' => 0];
+        }
+        $resp = $this->request($this->config->websearchBaseUrl() . ($remove ? '/api/exclude?' : '/api/allow?')
+            . ($kind === 'host' ? 'host=' : 'url=') . rawurlencode($value), 'POST', '', 'application/x-www-form-urlencoded',
+            (float) $this->config->timeoutSeconds());
+        /** @var mixed $d */
+        $d = $resp !== null ? json_decode($resp['body'], true) : null;
+        return match (true) {
+            $resp === null => ['status' => 'unreachable', 'seeds' => 0],
+            $resp['status'] === 400 => ['status' => 'invalid', 'seeds' => 0],
+            $resp['status'] !== 200 || !is_array($d) => ['status' => 'error', 'seeds' => 0],
+            default => ['status' => 'done', 'seeds' => max(0, self::i($d['seeds_removed'] ?? null))],
+        };
+    }
+
+    /**
+     * What was taken out of the web index.
+     *
+     * @return array{ok:bool, hosts:list<string>, urls:list<string>}
+     */
+    public function webRemoved(): array
+    {
+        $data = $this->webJson('GET', '/api/excluded');
+        if ($data === null) {
+            return ['ok' => false, 'hosts' => [], 'urls' => []];
+        }
+        $hosts = [];
+        foreach (is_array($data['hosts'] ?? null) ? $data['hosts'] : [] as $h) {
+            $h = self::webHost(is_string($h) ? $h : '');
+            if ($h !== '') {
+                $hosts[] = $h;
+            }
+        }
+        $urls = [];
+        foreach (is_array($data['urls'] ?? null) ? $data['urls'] : [] as $u) {
+            $u = self::clean($u, 2000);
+            if ($u !== '') {
+                $urls[] = $u;
+            }
+        }
+        return ['ok' => true, 'hosts' => $hosts, 'urls' => $urls];
     }
 
     /** A 40-hex infohash, lowercased, or null. */
