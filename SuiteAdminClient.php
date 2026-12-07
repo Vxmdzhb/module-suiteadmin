@@ -472,6 +472,330 @@ final class SuiteAdminClient
         };
     }
 
+    // ── The indexes, for the admin: what is in them, and taking things out ──
+
+    /** `page` and `limit` of a listing, within what the engines accept. */
+    private static function paging(int $page, int $limit): string
+    {
+        return '&page=' . max(1, min(10000, $page)) . '&limit=' . max(1, min(200, $limit));
+    }
+
+    /** Engine text: no markup, no control characters, one line, capped. */
+    public static function clean(mixed $v, int $max = 300): string
+    {
+        if (!is_string($v) || $v === '') {
+            return '';
+        }
+        $s = strip_tags(html_entity_decode($v, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $s = preg_replace('/[\x00-\x1f\x7f\s]+/u', ' ', $s) ?? '';
+        return mb_substr(trim($s), 0, $max);
+    }
+
+    /** An onion page address (http/https on a v3 onion), or null. */
+    public static function onionUrl(string $input): ?string
+    {
+        $u = trim($input);
+        $scheme = strtolower((string) parse_url($u, PHP_URL_SCHEME));
+        if (!in_array($scheme, ['http', 'https'], true) || strlen($u) > 2000 || preg_match('/[\x00-\x20\x7f]/', $u) === 1) {
+            return null;
+        }
+        return self::onionHost((string) parse_url($u, PHP_URL_HOST)) !== null ? $u : null;
+    }
+
+    /**
+     * The onion hosts the crawler knows: `state` '' (all), active, blocked,
+     * trapped or dead; `sort` pages, recent or host.
+     *
+     * @return array{ok:bool, total:int, hosts:list<array{host:string, state:string, reason:string, pages:int, errors:int, up:bool, last_ok:int}>}
+     */
+    public function onionHosts(string $q, string $state, string $sort, int $page, int $limit = 50): array
+    {
+        $state = in_array($state, ['active', 'blocked', 'trapped', 'dead'], true) ? $state : '';
+        $sort  = in_array($sort, ['pages', 'recent', 'host'], true) ? $sort : 'pages';
+        $data  = $this->getJson('/api/hosts?q=' . rawurlencode(mb_substr(trim($q), 0, 100)) . '&state=' . $state . '&sort=' . $sort . self::paging($page, $limit));
+        if ($data === null) {
+            return ['ok' => false, 'total' => 0, 'hosts' => []];
+        }
+        $hosts = [];
+        foreach (is_array($data['hosts'] ?? null) ? $data['hosts'] : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            // The name as the engine sent it: anything but a host name is dropped, not cleaned.
+            $host = is_string($row['host'] ?? null) ? strtolower(trim($row['host'])) : '';
+            if (strlen($host) > 255 || preg_match('/^[a-z0-9.-]+\.(onion|i2p)$/', $host) !== 1) {
+                continue;
+            }
+            $hosts[] = [
+                'host'    => $host,
+                'state'   => self::clean($row['state'] ?? null, 20),
+                'reason'  => self::clean($row['reason'] ?? null, 100),
+                'pages'   => max(0, self::i($row['pages'] ?? null)),
+                'errors'  => max(0, self::i($row['errors'] ?? null)),
+                'up'      => ($row['up'] ?? false) === true,
+                'last_ok' => max(0, self::i($row['last_ok'] ?? null)),
+            ];
+        }
+        return ['ok' => true, 'total' => max(0, self::i($data['total'] ?? null)), 'hosts' => $hosts];
+    }
+
+    /**
+     * The stored onion pages, of one host or all.
+     *
+     * @return array{ok:bool, total:int, pages:list<array{url:string, title:string, fetched_at:int, status:int}>}
+     */
+    public function onionPages(string $host, string $q, int $page, int $limit = 50): array
+    {
+        $data = $this->getJson('/api/pages?host=' . rawurlencode(self::onionHost($host) ?? '') . '&q=' . rawurlencode(mb_substr(trim($q), 0, 100)) . self::paging($page, $limit));
+        if ($data === null) {
+            return ['ok' => false, 'total' => 0, 'pages' => []];
+        }
+        $pages = [];
+        foreach (is_array($data['pages'] ?? null) ? $data['pages'] : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $url = self::clean($row['url'] ?? null, 2000);
+            if ($url === '') {
+                continue;
+            }
+            $pages[] = ['url' => $url, 'title' => self::clean($row['title'] ?? null),
+                        'fetched_at' => max(0, self::i($row['fetched_at'] ?? null)), 'status' => self::i($row['status'] ?? null)];
+        }
+        return ['ok' => true, 'total' => max(0, self::i($data['total'] ?? null)), 'pages' => $pages];
+    }
+
+    /**
+     * The crawl's seed file (`file` false: the engine has none) and the seeds
+     * it queued, with how each went.
+     *
+     * @return array{ok:bool, file:bool, seeds:list<string>, queued_total:int, queued:list<array{url:string, status:string, error:string, enqueued_at:int}>}
+     */
+    public function onionSeeds(int $page, int $limit = 50): array
+    {
+        $data = $this->getJson('/api/seeds?x=' . self::paging($page, $limit));
+        if ($data === null) {
+            return ['ok' => false, 'file' => false, 'seeds' => [], 'queued_total' => 0, 'queued' => []];
+        }
+        $seeds = [];
+        foreach (is_array($data['seeds'] ?? null) ? $data['seeds'] : [] as $u) {
+            $u = self::clean($u, 2000);
+            if ($u !== '') {
+                $seeds[] = $u;
+            }
+        }
+        $queued = [];
+        foreach (is_array($data['queued'] ?? null) ? $data['queued'] : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $url = self::clean($row['url'] ?? null, 2000);
+            if ($url !== '') {
+                $queued[] = ['url' => $url, 'status' => self::clean($row['status'] ?? null, 20),
+                             'error' => self::clean($row['error'] ?? null, 200), 'enqueued_at' => max(0, self::i($row['enqueued_at'] ?? null))];
+            }
+        }
+        return ['ok' => true, 'file' => ($data['file'] ?? false) === true, 'seeds' => $seeds,
+                'queued_total' => max(0, self::i($data['queued_total'] ?? null)), 'queued' => $queued];
+    }
+
+    /**
+     * Add a line to the crawl's seed file (it is queued at once too) or take
+     * it out. `done`, `unchanged`, `invalid`, `too_big`, `no_file`,
+     * `forbidden`, `unreachable` or `error`.
+     */
+    public function onionSeedFile(string $url, bool $add): string
+    {
+        $resp = $this->request(
+            $this->config->onioncrawlerBaseUrl() . ($add ? '/seeds/add' : '/seeds/remove'),
+            'POST',
+            'url=' . rawurlencode(mb_substr(trim($url), 0, 2000)),
+            'application/x-www-form-urlencoded',
+            (float) $this->config->timeoutSeconds(),
+            $this->config->onioncrawlerAdminToken(),
+        );
+        if ($resp === null) {
+            return 'unreachable';
+        }
+        /** @var mixed $d */
+        $d = json_decode($resp['body'], true);
+        return match ($resp['status']) {
+            200     => is_array($d) && ($d['changed'] ?? false) === true ? 'done' : 'unchanged',
+            400     => 'invalid',
+            401, 403 => 'forbidden',
+            404     => 'no_file',
+            413     => 'too_big',
+            default => 'error',
+        };
+    }
+
+    /**
+     * What the admin took out of the onion index.
+     *
+     * @return array{ok:bool, hosts:list<string>, urls:list<string>}
+     */
+    public function onionRemoved(): array
+    {
+        $data = $this->getJson('/api/removed');
+        if ($data === null) {
+            return ['ok' => false, 'hosts' => [], 'urls' => []];
+        }
+        $list = static function (mixed $v): array {
+            $out = [];
+            foreach (is_array($v) ? $v : [] as $x) {
+                $x = self::clean($x, 2000);
+                if ($x !== '') {
+                    $out[] = $x;
+                }
+            }
+            return $out;
+        };
+        $hosts = [];
+        foreach (is_array($data['hosts'] ?? null) ? $data['hosts'] : [] as $h) {
+            $h = is_string($h) ? strtolower(trim($h)) : '';
+            if (strlen($h) <= 255 && preg_match('/^[a-z0-9.-]+\.(onion|i2p)$/', $h) === 1) {
+                $hosts[] = $h;
+            }
+        }
+        return ['ok' => true, 'hosts' => $hosts, 'urls' => $list($data['urls'] ?? null)];
+    }
+
+    /**
+     * Take an onion host ('host') or page ('url') out of the index, from every
+     * answer at once and never crawled again, even while a crawl runs; with
+     * `$remove` false, allow it again. Needs the crawler's admin token.
+     * `status`: done, no_token, invalid, forbidden, unreachable, error.
+     *
+     * @return array{status:string, pages:int}
+     */
+    public function onionRemove(string $kind, string $value, bool $remove): array
+    {
+        $token = $this->config->onioncrawlerAdminToken();
+        if ($token === '') {
+            return ['status' => 'no_token', 'pages' => 0];
+        }
+        // An address that left the list may be allowed back as listed.
+        $v = $kind === 'host'
+            ? (self::onionHost($value) ?? ($remove ? null : (preg_match('/^[a-z0-9.-]{1,255}$/', $value) === 1 ? $value : null)))
+            : ($remove ? self::onionUrl($value) : (strlen($value) <= 2000 && preg_match('/^https?:\/\/\S+$/', $value) === 1 ? $value : null));
+        if ($v === null) {
+            return ['status' => 'invalid', 'pages' => 0];
+        }
+        $resp = $this->request(
+            $this->config->onioncrawlerBaseUrl() . ($remove ? '/remove' : '/allow'),
+            'POST',
+            ($kind === 'host' ? 'host=' : 'url=') . rawurlencode($v),
+            'application/x-www-form-urlencoded',
+            (float) $this->config->timeoutSeconds(),
+            $token,
+        );
+        if ($resp === null) {
+            return ['status' => 'unreachable', 'pages' => 0];
+        }
+        /** @var mixed $d */
+        $d = json_decode($resp['body'], true);
+        return match (true) {
+            $resp['status'] === 401, $resp['status'] === 403 => ['status' => 'forbidden', 'pages' => 0],
+            $resp['status'] === 400 => ['status' => 'invalid', 'pages' => 0],
+            $resp['status'] !== 200 || !is_array($d) => ['status' => 'error', 'pages' => 0],
+            default => ['status' => 'done', 'pages' => max(0, self::i($d['pages_removed'] ?? null))],
+        };
+    }
+
+    /** A 40-hex infohash, lowercased, or null. */
+    public static function infohash(string $input): ?string
+    {
+        $v = strtolower(trim($input));
+        return preg_match('/^[0-9a-f]{40}$/', $v) === 1 ? $v : null;
+    }
+
+    /**
+     * The torrents in the index, the newest first, spam included, or those
+     * matching `q`.
+     *
+     * @return array{ok:bool, total:int, torrents:list<array{infohash:string, name:string, size:int, files:int, category:string}>}
+     */
+    public function torrents(string $q, int $page, int $limit = 50): array
+    {
+        $limit = max(1, min(100, $limit));
+        $offset = (max(1, min(10000, $page)) - 1) * $limit;
+        $resp = $this->request(
+            $this->config->torrentdsBaseUrl() . '/api/search?q=' . rawurlencode(mb_substr(trim($q), 0, 200))
+                . '&order=latest&show_spam=1&limit=' . $limit . '&offset=' . $offset,
+            'GET',
+            null,
+            null,
+            (float) $this->config->timeoutSeconds(),
+        );
+        /** @var mixed $data */
+        $data = $resp !== null && $resp['status'] === 200 ? json_decode($resp['body'], true) : null;
+        if (!is_array($data)) {
+            return ['ok' => false, 'total' => 0, 'torrents' => []];
+        }
+        $rows = [];
+        foreach (is_array($data['results'] ?? null) ? $data['results'] : [] as $r) {
+            if (!is_array($r)) {
+                continue;
+            }
+            $ih = self::infohash(is_string($r['infohash'] ?? null) ? $r['infohash'] : '');
+            if ($ih === null) {
+                continue;
+            }
+            $rows[] = ['infohash' => $ih, 'name' => self::clean($r['name'] ?? null), 'size' => max(0, self::i($r['total_size'] ?? null)),
+                       'files' => max(0, self::i($r['file_count'] ?? null)), 'category' => self::clean($r['category'] ?? null, 30)];
+        }
+        return ['ok' => true, 'total' => max(0, self::i($data['total'] ?? null)), 'torrents' => $rows];
+    }
+
+    /**
+     * Take a torrent out of the index for good: gone from every answer at once,
+     * deleted from the store at the indexer's next save, and never taken in
+     * again. `done`, `invalid`, `unreachable` or `error`.
+     */
+    public function removeTorrent(string $infohash): string
+    {
+        $ih = self::infohash($infohash);
+        if ($ih === null) {
+            return 'invalid';
+        }
+        $resp = $this->request(
+            $this->config->torrentdsBaseUrl() . '/api/remove?infohash=' . $ih,
+            'POST',
+            '',
+            'application/x-www-form-urlencoded',
+            (float) $this->config->timeoutSeconds(),
+        );
+        return match (true) {
+            $resp === null           => 'unreachable',
+            $resp['status'] === 200  => 'done',
+            $resp['status'] === 400  => 'invalid',
+            default                  => 'error',
+        };
+    }
+
+    /**
+     * The torrents taken out.
+     *
+     * @return array{ok:bool, infohashes:list<string>}
+     */
+    public function removedTorrents(): array
+    {
+        $resp = $this->request($this->config->torrentdsBaseUrl() . '/api/removed', 'GET', null, null, (float) $this->config->timeoutSeconds());
+        /** @var mixed $data */
+        $data = $resp !== null && $resp['status'] === 200 ? json_decode($resp['body'], true) : null;
+        if (!is_array($data)) {
+            return ['ok' => false, 'infohashes' => []];
+        }
+        $out = [];
+        foreach (is_array($data['infohashes'] ?? null) ? $data['infohashes'] : [] as $h) {
+            $ih = self::infohash(is_string($h) ? $h : '');
+            if ($ih !== null) {
+                $out[] = $ih;
+            }
+        }
+        return ['ok' => true, 'infohashes' => $out];
+    }
+
     /** @return array<mixed>|null */
     private function getJson(string $pathAndQuery): ?array
     {
