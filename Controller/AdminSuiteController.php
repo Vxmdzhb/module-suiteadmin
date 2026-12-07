@@ -20,6 +20,7 @@ use AstrX\SuiteAdmin\SuiteAdminClient;
 use AstrX\SuiteAdmin\SuiteAdminConfig;
 use AstrX\Template\TemplateVars;
 use AstrX\Kernel\AbstractController;
+use AstrX\Pagination\Pagination;
 use AstrX\Admin\AdminPermission;
 
 /**
@@ -198,10 +199,8 @@ final class AdminSuiteController extends AbstractController
         $this->ctx->set('list_summary', $this->t->t($summaryKey, [
             'count' => number_format($total), 'page' => (string) min($page, $pages), 'pages' => (string) $pages,
         ]));
-        $this->ctx->set('has_prev', $page > 1);
-        $this->ctx->set('has_next', $page < $pages);
-        $this->ctx->set('prev_url', $page > 1 ? $this->viewUrl($view, $args + ['p' => $page - 1]) : '');
-        $this->ctx->set('next_url', $page < $pages ? $this->viewUrl($view, $args + ['p' => $page + 1]) : '');
+        $this->ctx->set('list_pager', Pagination::pagerFor($page, $pages,
+            fn(int $p): string => $this->viewUrl($view, $args + ['p' => $p])));
     }
 
     /** Every onion host, or one host's pages; each can be taken out. */
@@ -242,6 +241,8 @@ final class AdminSuiteController extends AbstractController
             foreach ($r['hosts'] as $h) {
                 $rows[] = [
                     'host'      => $h['host'],
+                    'title'     => $h['title'],
+                    'has_title' => $h['title'] !== '',
                     'state'     => $this->t->t('suiteadmin.onion.state.' . (in_array($h['state'], ['active', 'blocked', 'trapped', 'dead'], true) ? $h['state'] : 'active'))
                                    . ($h['reason'] !== '' ? ' (' . $h['reason'] . ')' : ''),
                     'pages'     => $h['pages'],
@@ -785,8 +786,6 @@ final class AdminSuiteController extends AbstractController
             'lbl_filter'      => 'suiteadmin.list.filter',
             'lbl_state'       => 'suiteadmin.list.state',
             'lbl_show'        => 'suiteadmin.list.show',
-            'lbl_prev'        => 'suiteadmin.list.prev',
-            'lbl_next'        => 'suiteadmin.list.next',
             'lbl_none_here'   => 'suiteadmin.list.none',
             'lbl_onion_heading' => 'suiteadmin.onion.heading',
             'lbl_onion_intro' => 'suiteadmin.onion.intro',

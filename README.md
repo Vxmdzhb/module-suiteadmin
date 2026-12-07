@@ -6,7 +6,7 @@ Admin status panel for the astrx-suite engines — the **Suite admin** module of
 
 - Module key: `suiteadmin` (switch it on in the site's `resources/config/Modules.config.php`)
 - Pages: `admin_suite`
-- Requires: `astrx/auth`, `astrx/cms`, `astrx/config`, `astrx/csrf`, `astrx/http`, `astrx/i18n`, `astrx/kernel`, `astrx/module`, `astrx/result`, `astrx/session`, `astrx/template`
+- Requires: `astrx/auth`, `astrx/cms`, `astrx/config`, `astrx/csrf`, `astrx/http`, `astrx/i18n`, `astrx/kernel`, `astrx/module`, `astrx/pagination`, `astrx/result`, `astrx/session`, `astrx/template`
 
 It ships its own templates, catalogs (en, it), default configuration and SQL in
 `resources/`; the site overrides any of them from its own `resources/`.

@@ -103,8 +103,6 @@ return [
     'suiteadmin.list.filter' => 'Filter',
     'suiteadmin.list.state' => 'State',
     'suiteadmin.list.show' => 'Show',
-    'suiteadmin.list.prev' => 'Previous',
-    'suiteadmin.list.next' => 'Next',
     'suiteadmin.list.none' => 'Nothing here.',
     'suiteadmin.list.n_hosts' => '{count} addresses (page {page} of {pages}).',
     'suiteadmin.list.n_pages' => '{count} pages (page {page} of {pages}).',

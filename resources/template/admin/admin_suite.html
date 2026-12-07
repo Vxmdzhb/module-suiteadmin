@@ -165,6 +165,7 @@
 {{#engine_down}}<p><em>{{lbl_engine_down}}</em></p>{{/engine_down}}
 {{^engine_down}}
 <p>{{list_summary}}</p>
+{{#list_pager}}{{> pagination}}{{/list_pager}}
 {{^onion_of_host}}
 {{^has_host_rows}}<p><em>{{lbl_none_here}}</em></p>{{/has_host_rows}}
 {{#has_host_rows}}
@@ -173,7 +174,7 @@
   <thead><tr class="tl rule-below"><th>{{col_host}}</th><th>{{col_state}}</th><th>{{col_pages}}</th><th>{{col_up}}</th><th>{{col_last_ok}}</th><th></th></tr></thead>
   <tbody>
   {{#host_rows}}
-  <tr class="vtop rule-dashed"><td><a href="{{pages_url}}"><code class="break-all">{{host}}</code></a></td><td><small>{{state}}</small></td><td>{{pages}}</td><td>{{up}}</td><td><small>{{last_ok}}</small></td>
+  <tr class="vtop rule-dashed"><td><a href="{{pages_url}}"><code class="break-all">{{host}}</code></a>{{#has_title}}<br><small>{{title}}</small>{{/has_title}}</td><td><small>{{state}}</small></td><td>{{pages}}</td><td>{{up}}</td><td><small>{{last_ok}}</small></td>
     <td>{{#removable}}<form method="POST" class="inline"><input type="hidden" name="prg_id" value="{{prg_id}}"><input type="hidden" name="_csrf" value="{{csrf_token}}">
       <input type="hidden" name="action" value="onion_remove_host"><input type="hidden" name="value" value="{{host}}">
       <input type="hidden" name="back_view" value="onion"><input type="hidden" name="back_q" value="{{back_q}}"><input type="hidden" name="back_page" value="{{back_page}}">
@@ -206,7 +207,7 @@
   <input type="hidden" name="action" value="onion_remove_host"><input type="hidden" name="value" value="{{onion_host}}"><input type="hidden" name="back_view" value="onion">
   <p><button type="submit" class="input">{{lbl_remove_host}} {{onion_host}}</button></p></form>{{/can_remove}}
 {{/onion_of_host}}
-<p>{{#has_prev}}<a href="{{prev_url}}">&larr; {{lbl_prev}}</a>{{/has_prev}} {{#has_next}}<a href="{{next_url}}">{{lbl_next}} &rarr;</a>{{/has_next}}</p>
+{{#list_pager}}{{> pagination}}{{/list_pager}}
 {{/engine_down}}
 {{/view_onion}}
 
@@ -241,6 +242,7 @@
 <h4>{{lbl_queued_heading}}</h4>
 <p>{{lbl_queued_intro}}</p>
 <p>{{list_summary}}</p>
+{{#list_pager}}{{> pagination}}{{/list_pager}}
 {{#has_queued_rows}}
 <div class="table-scroll" tabindex="0" role="region" aria-label="{{lbl_queued_heading}}">
 <table class="input wide collapse">
@@ -249,7 +251,7 @@
 </table>
 </div>
 {{/has_queued_rows}}
-<p>{{#has_prev}}<a href="{{prev_url}}">&larr; {{lbl_prev}}</a>{{/has_prev}} {{#has_next}}<a href="{{next_url}}">{{lbl_next}} &rarr;</a>{{/has_next}}</p>
+{{#list_pager}}{{> pagination}}{{/list_pager}}
 {{/engine_down}}
 {{/view_onion_seeds}}
 
@@ -287,6 +289,7 @@
 {{#engine_down}}<p><em>{{lbl_engine_down}}</em></p>{{/engine_down}}
 {{^engine_down}}
 <p>{{list_summary}}</p>
+{{#list_pager}}{{> pagination}}{{/list_pager}}
 {{^has_torrent_rows}}<p><em>{{lbl_none_here}}</em></p>{{/has_torrent_rows}}
 {{#has_torrent_rows}}
 <div class="table-scroll" tabindex="0" role="region" aria-label="{{lbl_torrents_heading}}">
@@ -304,6 +307,6 @@
 </table>
 </div>
 {{/has_torrent_rows}}
-<p>{{#has_prev}}<a href="{{prev_url}}">&larr; {{lbl_prev}}</a>{{/has_prev}} {{#has_next}}<a href="{{next_url}}">{{lbl_next}} &rarr;</a>{{/has_next}}</p>
+{{#list_pager}}{{> pagination}}{{/list_pager}}
 {{/engine_down}}
 {{/view_torrents}}

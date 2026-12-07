@@ -20,6 +20,7 @@
         "astrx/i18n": "self.version",
         "astrx/kernel": "self.version",
         "astrx/module": "self.version",
+        "astrx/pagination": "self.version",
         "astrx/result": "self.version",
         "astrx/routing": "self.version",
         "astrx/session": "self.version",

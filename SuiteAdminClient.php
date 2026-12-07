@@ -506,7 +506,7 @@ final class SuiteAdminClient
      * The onion hosts the crawler knows: `state` '' (all), active, blocked,
      * trapped or dead; `sort` pages, recent or host.
      *
-     * @return array{ok:bool, total:int, hosts:list<array{host:string, state:string, reason:string, pages:int, errors:int, up:bool, last_ok:int}>}
+     * @return array{ok:bool, total:int, hosts:list<array{host:string, title:string, state:string, reason:string, pages:int, errors:int, up:bool, last_ok:int}>}
      */
     public function onionHosts(string $q, string $state, string $sort, int $page, int $limit = 50): array
     {
@@ -528,6 +528,7 @@ final class SuiteAdminClient
             }
             $hosts[] = [
                 'host'    => $host,
+                'title'   => self::clean($row['title'] ?? null),
                 'state'   => self::clean($row['state'] ?? null, 20),
                 'reason'  => self::clean($row['reason'] ?? null, 100),
                 'pages'   => max(0, self::i($row['pages'] ?? null)),
