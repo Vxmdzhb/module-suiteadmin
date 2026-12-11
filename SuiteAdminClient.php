@@ -44,6 +44,9 @@ namespace AstrX\SuiteAdmin;
  */
 final class SuiteAdminClient
 {
+    /** Seconds the index views wait for the web engine. */
+    private const float INDEX_TIMEOUT = 10.0;
+
     /** Hard cap on a health/metrics/response body (defensive; metrics are tiny). */
     private const int MAX_BODY = 1 << 20; // 1 MiB
 
@@ -726,8 +729,12 @@ final class SuiteAdminClient
      */
     private function webJson(string $method, string $pathAndQuery): ?array
     {
+        // The index views wait longer than the health checks: an engine that
+        // is taking in a newer index answers after it, and an admin page can
+        // afford a few seconds where the dashboard can't.
         $resp = $this->request($this->config->websearchBaseUrl() . $pathAndQuery, $method, $method === 'POST' ? '' : null,
-            $method === 'POST' ? 'application/x-www-form-urlencoded' : null, (float) $this->config->timeoutSeconds());
+            $method === 'POST' ? 'application/x-www-form-urlencoded' : null,
+            max(self::INDEX_TIMEOUT, (float) $this->config->timeoutSeconds()));
         if ($resp === null || $resp['status'] !== 200) {
             return null;
         }
